@@ -1,40 +1,38 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import vm from 'node:vm';
 
-const components = {
-    'leaflet-map-field.js': 'leafletMapField',
-    'leaflet-map-widget.js': 'leafletMapWidget',
-    'leaflet-map-entry.js': 'leafletMapEntry',
-    'leaflet-map-column.js': 'leafletMapColumn',
-};
+const types = ['field', 'entry', 'widget', 'column'];
+const assetDirectory = new URL('../dist/map/', import.meta.url);
 
-/**
- * The script is loaded on request, so it can run after Livewire has started (e.g. in a lazy widget):
- * the components must be defined as soon as it runs, not on a `livewire:init` event that already happened.
- */
-for (const [file, name] of Object.entries(components)) {
-    test(`${name} is defined as soon as its script runs`, async () => {
-        const source = await readFile(new URL(`../resources/js/${file}`, import.meta.url), 'utf8');
-        const listeners = [];
-        const context = vm.createContext({
-            window: { addEventListener: () => {} },
-            document: { addEventListener: (type) => listeners.push(type) },
-            LeafletMapCore: class {},
-        });
+test('the built maps use separate Alpine modules with a shared, versioned core', async () => {
+    const core = await readFile(new URL('leaflet-map-core.js', assetDirectory));
+    const version = createHash('sha256').update(core).digest('hex').slice(0, 16);
 
-        vm.runInContext(source.replace(/^import .*$/gm, ''), context);
+    await Promise.all(types.map(async (type) => {
+        const module = await readFile(new URL(`leaflet-map-${type}.js`, assetDirectory), 'utf8');
+        const imports = [...module.matchAll(/\bfrom\s*["']\.\/([^"']+)["']/g)];
 
-        assert.equal(typeof context.window[name], 'function');
-        assert.deepEqual(listeners, []);
-    });
-}
+        assert.equal(imports.length, 1, type);
+        assert.equal(imports[0][1], `leaflet-map-core.js?v=${version}`);
+        assert.match(module, /\bas default\b/);
+    }));
+});
 
-test('the map component loads the script that it needs', async () => {
+test('the map view loads the matching Alpine module and stylesheet on demand', async () => {
     const view = await readFile(new URL('../resources/views/components/map.blade.php', import.meta.url), 'utf8');
     const provider = await readFile(new URL('../src/FilamentLeafletServiceProvider.php', import.meta.url), 'utf8');
 
-    assert.match(provider, /Js::make\('leaflet-map', [^)]+\)->loadedOnRequest\(\)/);
-    assert.match(view, /@assets\s+<script src="\{\{ FilamentAsset::getScriptSrc\('leaflet-map', 'eduardoribeirodev\/filament-leaflet'\) \}\}"><\/script>\s+@endassets/);
+    for (const type of types) {
+        const factory = `leafletMap${type[0].toUpperCase()}${type.slice(1)}`;
+        assert.ok(view.includes(`isset($${type}) => ['leaflet-map-${type}', '${factory}']`));
+        assert.ok(provider.includes(`AlpineComponent::make('leaflet-map-${type}', __DIR__ . '/../dist/map/leaflet-map-${type}.js')`));
+    }
+
+    assert.match(provider, /Css::make\('leaflet', [^)]+\)->loadedOnRequest\(\)/);
+    assert.ok(provider.includes("AlpineComponent::make('leaflet-map-core', __DIR__ . '/../dist/map/leaflet-map-core.js')"));
+    assert.match(view, /\bx-load\s+x-load-src="\{\{ FilamentAsset::getAlpineComponentSrc\(\$mapAsset,/);
+    assert.match(view, /x-load-css="\[@js\(FilamentAsset::getStyleHref\('leaflet',/);
+    assert.match(view, /x-data="\{\{ \$mapFactory \}\}\(\s+\$wire,\s+\{\{ Js::from\(\$config\) \}\}/);
 });

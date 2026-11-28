@@ -1,6 +1,6 @@
 import { LeafletMapCore } from './leaflet-map-core';
 
-const leafletMapEntry = ($wire, config) => {
+export default function leafletMapEntry($wire, config) {
     return {
         mapCore: null,
         config,
@@ -71,5 +71,3 @@ const leafletMapEntry = ($wire, config) => {
         }
     }
 }
-
-window.leafletMapEntry = leafletMapEntry;

@@ -9,22 +9,20 @@
 @php
     use Filament\Support\Facades\FilamentAsset;
     use Illuminate\Support\Js;
-    $mapClass = match(true) {
-        isset($field) => 'leafletMapField',
-        isset($entry) => 'leafletMapEntry',
-        isset($widget) => 'leafletMapWidget',
-        isset($column) => 'leafletMapColumn',
+    [$mapAsset, $mapFactory] = match(true) {
+        isset($field) => ['leaflet-map-field', 'leafletMapField'],
+        isset($entry) => ['leaflet-map-entry', 'leafletMapEntry'],
+        isset($widget) => ['leaflet-map-widget', 'leafletMapWidget'],
+        isset($column) => ['leaflet-map-column', 'leafletMapColumn'],
     };
 @endphp
 
-{{-- Added once per page, before the map is initialised (see `FilamentLeafletServiceProvider::getAssets()`) --}}
-@assets
-    <script src="{{ FilamentAsset::getScriptSrc('leaflet-map', 'eduardoribeirodev/filament-leaflet') }}"></script>
-@endassets
-
 <div
     wire:ignore
-    x-data="{{ $mapClass }}(
+    x-load
+    x-load-src="{{ FilamentAsset::getAlpineComponentSrc($mapAsset, 'eduardoribeirodev/filament-leaflet') }}"
+    x-load-css="[@js(FilamentAsset::getStyleHref('leaflet', 'eduardoribeirodev/filament-leaflet'))]"
+    x-data="{{ $mapFactory }}(
         $wire,
         {{ Js::from($config) }},
     )"

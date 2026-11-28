@@ -30,7 +30,7 @@ Publish the assets:
 php artisan filament:assets
 ```
 
-This publishes the Leaflet CSS and JavaScript. To use the bundled administrative boundaries, also [publish the GeoJSON files](#publish-administrative-geojson).
+This publishes the Leaflet stylesheet, Alpine components, and their shared map code. Each map type loads its own component on demand. All map types share the same stylesheet and Leaflet module. Run the command again after updating the package to refresh the published assets. To use the bundled administrative boundaries, also [publish the GeoJSON files](#publish-administrative-geojson).
 
 ## Configuration
 

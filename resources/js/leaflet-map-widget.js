@@ -4,7 +4,7 @@ import { LeafletMapCore } from './leaflet-map-core';
  * Leaflet Map Widget Component
  * Handles map functionality for Filament widgets (dashboard/page components)
  */
-const leafletMapWidget = ($wire, config) => {
+export default function leafletMapWidget($wire, config) {
     return {
         mapCore: null,
         config,
@@ -56,5 +56,3 @@ const leafletMapWidget = ($wire, config) => {
         }
     }
 }
-
-window.leafletMapWidget = leafletMapWidget;

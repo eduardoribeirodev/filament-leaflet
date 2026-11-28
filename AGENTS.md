@@ -7,7 +7,7 @@ This is a Laravel package that integrates Leaflet with Filament 4 and 5. PHP cod
 - Install local dependencies with `composer install` and `npm ci` as needed.
 - Run JavaScript tests with `npm test` (includes validating region translations with PHP).
 - Run the standalone PHP checks with `for test in tests/*.php; do php "$test" || exit 1; done`.
-- After changing frontend source, run `npm run build` and include the updated `dist/leaflet-map.css` and `dist/leaflet-map.umd.cjs` when they change. This build preserves `dist/geojson/`.
+- After changing frontend source, run `npm run build` and include the updated assets in `dist/map/`. This build preserves `dist/geojson/`.
 - Run `git diff --check` before preparing a commit.
 
 ## Administrative GeoJSON

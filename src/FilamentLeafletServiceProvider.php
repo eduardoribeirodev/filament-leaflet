@@ -9,7 +9,7 @@ use Spatie\LaravelPackageTools\PackageServiceProvider;
 use Filament\Support\Facades\FilamentAsset;
 use Filament\Support\Assets\Css;
 use Filament\Support\Assets\Asset;
-use Filament\Support\Assets\Js;
+use Filament\Support\Assets\AlpineComponent;
 use Illuminate\Support\Facades\Lang;
 
 class FilamentLeafletServiceProvider extends PackageServiceProvider
@@ -65,10 +65,12 @@ class FilamentLeafletServiceProvider extends PackageServiceProvider
     protected function getAssets(): array
     {
         return [
-            Css::make('leaflet', __DIR__ . '/../dist/leaflet-map.css'),
-            // Loaded by the map component (see `map.blade.php`), only on the pages that show a map: the bundled
-            // Leaflet replaces `window.L`, which would break other Leaflet-based plugins on every other page.
-            Js::make('leaflet-map', __DIR__ . '/../dist/leaflet-map.umd.cjs')->loadedOnRequest(),
+            Css::make('leaflet', __DIR__ . '/../dist/map/leaflet-map.css')->loadedOnRequest(),
+            AlpineComponent::make('leaflet-map-field', __DIR__ . '/../dist/map/leaflet-map-field.js'),
+            AlpineComponent::make('leaflet-map-entry', __DIR__ . '/../dist/map/leaflet-map-entry.js'),
+            AlpineComponent::make('leaflet-map-column', __DIR__ . '/../dist/map/leaflet-map-column.js'),
+            AlpineComponent::make('leaflet-map-widget', __DIR__ . '/../dist/map/leaflet-map-widget.js'),
+            AlpineComponent::make('leaflet-map-core', __DIR__ . '/../dist/map/leaflet-map-core.js'),
         ];
     }
 }
