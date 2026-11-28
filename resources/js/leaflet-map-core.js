@@ -22,6 +22,8 @@ import {
 } from 'leaflet-geosearch';
 import { BoundarySourceCache, GeoJsonBoundaryController, createChoroplethScale, forEachFrame, getFeatureLabel, getFeatureValue, selectFocusCountry } from './geojson-boundary.js';
 
+import { GeoJsonDrawings, geoJsonPointLayer } from './geojson-drawings.js';
+
 export class LeafletMapCore {
     constructor(config) {
         this.map = null;
@@ -57,6 +59,12 @@ export class LeafletMapCore {
         Alpine.raw(this.map).on('movestart zoomstart', onInitialNavigation);
         this.initializingLayers = true;
         this.addLayers();
+        if (this.config.state?.geoJsonEditor) {
+            this.drawings = new GeoJsonDrawings(L, Alpine.raw(this.map), {
+                collection: this.config.state.state,
+                disabled: this.config.state.disabled,
+            });
+        }
         this.initializingLayers = false;
 
         const finishInitialFit = () => {
@@ -201,6 +209,10 @@ export class LeafletMapCore {
                 const options = {
                     renderer: !activeBoundary.isEditable ? Alpine.raw(this.boundaryRenderer) : undefined,
                     pmIgnore: !activeBoundary.isEditable,
+                    pointToLayer: (feature, latlng) => geoJsonPointLayer(L, feature, latlng, {
+                        pmIgnore: !activeBoundary.isEditable,
+                        renderer: !activeBoundary.isEditable ? Alpine.raw(this.boundaryRenderer) : undefined,
+                    }),
                     style: (feature) => {
                         const context = contextFor(feature);
                         return this.getBoundaryFeatureStyle(feature, context, scales.get(context.visualization));
@@ -422,6 +434,9 @@ export class LeafletMapCore {
             }
         });
 
+        const drawingBounds = this.drawings?.group.getBounds();
+        if (drawingBounds?.isValid()) bounds.extend(drawingBounds);
+
         // Collect bounds from layer groups
         this.layerGroups.forEach(({ layer }) => {
             const rawLayer = Alpine.raw(layer);
@@ -468,6 +483,10 @@ export class LeafletMapCore {
     }
 
     addLayer(layerData) {
+        if (this.config.state?.geoJsonEditor) {
+            layerData = { ...layerData, isEditable: false };
+        }
+
         let layer = null;
 
         switch (layerData.type) {
@@ -527,6 +546,10 @@ export class LeafletMapCore {
 
         if (layerData.isEditable) layer.pm?.enable();
         else layer.pm?.disable();
+
+        if (this.config.state?.geoJsonEditor) {
+            layer.options.pmIgnore = true;
+        }
 
         const updateHandler = (e) => {
             if (this.callbacks.onLayerUpdated) {

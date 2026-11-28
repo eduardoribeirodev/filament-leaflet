@@ -11,6 +11,7 @@ use EduardoRibeiroDev\FilamentLeaflet\ValueObjects\GeoJson;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Storage;
 use InvalidArgumentException;
+use stdClass;
 
 class Boundary extends BaseLayer
 {
@@ -41,7 +42,7 @@ class Boundary extends BaseLayer
         return $this;
     }
 
-    public function fromGeoJson(array|Closure $geoJson): static
+    public function fromGeoJson(array|string|stdClass|GeoJson|Closure $geoJson): static
     {
         $this->source = ['type' => 'inline', 'value' => $geoJson];
         return $this;
@@ -92,6 +93,10 @@ class Boundary extends BaseLayer
 
         $type = $this->source['type'];
         $value = $this->evaluate($this->source['value']);
+
+        if ($type === 'inline' && !is_array($value)) {
+            $value = GeoJson::fromInline($value)->toArray();
+        }
 
         if ($type === 'storage') {
             /** @var \Illuminate\Filesystem\FilesystemAdapter */
@@ -187,12 +192,16 @@ class Boundary extends BaseLayer
             record: $record,
             instanceParameters: [],
             recordColumns: ['geojson' => $geoJsonColumn, 'title' => $titleColumn, 'description' => $descriptionColumn],
-            syncAttributes: $syncRecord,
+            syncAttributes: $geoJson->isInline() ? false : $syncRecord,
             jsonColumn: $geoJsonColumn,
             popupFieldsColumns: $popupFieldsColumns,
             color: $color,
             mapRecordCallback: $mapRecordCallback,
         );
+
+        if ($geoJson->isInline()) {
+            return $instance->fromGeoJson($geoJson);
+        }
 
         return filter_var($geoJson->getFilePath(), FILTER_VALIDATE_URL)
             ? $instance->fromUrl($geoJson->getFilePath())

@@ -576,6 +576,10 @@ trait HasMapState
             $state = Coordinate::fromArray($state);
         }
 
+        if (!$state instanceof Coordinate || !$state->isValid()) {
+            return $this->getParentMapCenter();
+        }
+
         return [
             'lat' => $state->lat + 0.5 ** ($this->getDefaultZoom() - 4),
             'lng' => $state->lng

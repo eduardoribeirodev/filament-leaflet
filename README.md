@@ -1321,6 +1321,57 @@ class ManageLocations extends ManageRecords
 
 This automatically refreshes the map after create/edit/delete actions.
 
+### Draw and save GeoJSON
+
+Use `GeoJsonPicker` in a Filament form to save drawings with the record. Add a column such as `$table->json('geojson')->nullable()` to the model's table and cast that attribute in the model:
+
+```php
+use EduardoRibeiroDev\FilamentLeaflet\ValueObjects\GeoJson;
+
+protected function casts(): array
+{
+    return [
+        'geojson' => GeoJson::class,
+    ];
+}
+```
+
+```php
+use EduardoRibeiroDev\FilamentLeaflet\Fields\GeoJsonPicker;
+use EduardoRibeiroDev\FilamentLeaflet\Infolists\MapEntry;
+
+GeoJsonPicker::make('geojson')
+    ->drawPolygonControl()
+    ->drawRectangleControl()
+    ->drawPolylineControl()
+    ->editLayersControl()
+    ->dragLayersControl()
+    ->removeLayersControl()
+    ->fitBounds();
+
+// In the infolist:
+MapEntry::make('geojson')->fitBounds();
+```
+
+The field restores saved drawings and saves changes with the form. Removing every drawing saves an empty `FeatureCollection`.
+
+The field supports markers, polylines, polygons, rectangles, circles and circle markers. Rectangles and circles use `properties["filament-leaflet"]` to restore their drawing type. Circles are stored as points with a radius in metres and circle markers use a radius in pixels. Imported `MultiPoint` and `GeometryCollection` features are displayed as reference geometry inside the field. Text drawing, cutting and rotation are outside the editor's supported controls.
+
+To configure the display layer or combine it with other layers, use `Boundary::fromRecord()`:
+
+```php
+use EduardoRibeiroDev\FilamentLeaflet\Layers\Boundaries\Boundary;
+
+MapEntry::make('map')
+    ->boundaries(fn ($record): array => [
+        Boundary::fromRecord($record, geoJsonColumn: 'geojson')
+            ->fillOpacity(0.3),
+    ])
+    ->fitBounds();
+```
+
+The `GeoJson` cast supports both inline collections and file references. Use `GeoJson::fromInline($data)` to construct an inline value in PHP. `isInline()` identifies it, `features()` returns its feature arrays, and `getFilePath()` returns `null` for inline data. `Boundary::fromRecord()` chooses the source from the stored value. `Boundary::fromGeoJson()` also accepts a decoded array or object, a GeoJSON string, or a `GeoJson` instance.
+
 ### GeoJSON Boundaries
 
 GeoJSON is represented by a regular map layer. Choose its source explicitly and add it with `boundaries()`:
@@ -1987,7 +2038,7 @@ The `Address` value object contains structured address information from geocodin
 |--------|-------------|
 | `fromUrl($url)` | Load GeoJSON from a public URL |
 | `fromStorage($path, $disk)` | Load GeoJSON from Laravel storage |
-| `fromGeoJson($data)` | Render an inline GeoJSON object |
+| `fromGeoJson($data)` | Render inline GeoJSON from decoded data, a JSON string, or a `GeoJson` |
 | `features($key, $label)` | Select feature properties used for joins and labels |
 | `values($values)` | Join thematic values to features |
 | `colorScale($colors, $missingColor)` | Configure choropleth colors |

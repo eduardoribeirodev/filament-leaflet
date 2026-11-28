@@ -32,10 +32,12 @@ export default function leafletMapEntry($wire, config) {
 
             const coords = this.getState();
 
-            if (!coords) return;
+            if (coords?.lat == null || coords?.lng == null) {
+                if (!Array.isArray(coords) || coords[0] == null || coords[1] == null) return;
+            }
 
             let markerOptions = this.config.state.pickMarker;
-            markerOptions.coords = Object.values(coords);
+            markerOptions.coords = [coords.lat ?? coords[0], coords.lng ?? coords[1]];
 
             this.pickMarker = this.mapCore.createMarker(markerOptions);
 

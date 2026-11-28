@@ -5,14 +5,22 @@ export default function leafletMapField($wire, config) {
         mapCore: null,
         config,
         $wire,
-        state: undefined,
+        stopWatchingState: null,
         pickMarker: null,
 
         init() {
             this.mapCore = new LeafletMapCore(this.config);
             this.mapCore.init();
             this.setupEventHandlers();
-            this.updatePickMarker();
+            const drawings = Alpine.raw(this.mapCore.drawings);
+            if (drawings) {
+                drawings.onChange = (collection) => {
+                    this.$wire.set(this.config.state.statePath, collection, false);
+                };
+            } else {
+                this.updatePickMarker();
+            }
+
             this.watchState();
         },
 
@@ -40,7 +48,13 @@ export default function leafletMapField($wire, config) {
         watchState() {
             if (!this.config.state) return;
 
-            this.$wire.watch(this.config.state.statePath, () => {
+            this.stopWatchingState = this.$wire.watch(this.config.state.statePath, () => {
+                const drawings = Alpine.raw(this.mapCore.drawings);
+                if (drawings) {
+                    drawings.replace(this.getState());
+                    return;
+                }
+
                 this.updatePickMarker();
 
                 if (this.config.state.followMarker && this.pickMarker) {
@@ -77,7 +91,7 @@ export default function leafletMapField($wire, config) {
         setupEventHandlers() {
             const callbacks = {
                 onMapClick: (lat, lng) => {
-                    if (!this.config.state.disabled) {
+                    if (!this.config.state.disabled && !this.config.state.geoJsonEditor) {
                         this.setState(lat, lng);
                     }
 
@@ -99,6 +113,11 @@ export default function leafletMapField($wire, config) {
         /**
          * Call a method on the Livewire component for this field
          */
+        destroy() {
+            this.stopWatchingState?.();
+            Alpine.raw(this.mapCore)?.destroy();
+        },
+
         callFieldMethod(name, parameters) {
             this.$wire.callSchemaComponentMethod(config.state.key, name, parameters);
         }
