@@ -64,7 +64,8 @@ class FilamentLeafletServiceProvider extends PackageServiceProvider
     {
         return [
             Css::make('leaflet', __DIR__ . '/../resources/dist/leaflet-map.css'),
-            Js::make('leaflet-map', __DIR__ . '/../resources/dist/leaflet-map.umd.cjs'),
+            // Load the bundle only where a map is rendered to avoid replacing window.L on other pages.
+            Js::make('leaflet-map', __DIR__ . '/../resources/dist/leaflet-map.umd.cjs')->loadedOnRequest(),
         ];
     }
 }
