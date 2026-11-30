@@ -3,7 +3,7 @@ import path from 'path';
 import type { Plugin } from 'vite';
 import centroid from '@turf/centroid';
 import booleanPointInPolygon from '@turf/boolean-point-in-polygon';
-import { buildLocationIndex, countryDefinitions, generateCountryClasses, validateRegionTranslations } from '../scripts/build-location-index.mjs';
+import { countryDefinitions, rebuildGeoJsonMetadata } from '../scripts/build-location-index.mjs';
 import { simplifyGeometryDirectory } from '../scripts/simplify-geometry.mjs';
 
 export interface SplitOptions {
@@ -18,6 +18,7 @@ export function geojsonSplitPlugin({ countries, outDir, cacheDir = '.geojson.cac
         async closeBundle() {
             const definitions = countryDefinitions();
             fs.mkdirSync(cacheDir, { recursive: true });
+            fs.rmSync(outDir, { recursive: true, force: true });
             fs.mkdirSync(outDir, { recursive: true });
 
             const manifest: Record<string, { states: string[] }> = {};
@@ -198,9 +199,7 @@ export function geojsonSplitPlugin({ countries, outDir, cacheDir = '.geojson.cac
             const manifestPath = path.join(outDir, 'manifest.json');
             fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
             await simplifyGeometryDirectory(path.resolve(outDir));
-            buildLocationIndex(path.resolve(outDir), { metadataDirectory: path.resolve(cacheDir) });
-            generateCountryClasses(path.resolve(outDir));
-            console.log(validateRegionTranslations(path.resolve(outDir)).trim());
+            rebuildGeoJsonMetadata(path.resolve(outDir), { metadataDirectory: path.resolve(cacheDir) });
             console.log(`\n================================================`);
             console.log(`split-geojson: manifest.json gerado com sucesso!`);
             console.log(`================================================\n`);

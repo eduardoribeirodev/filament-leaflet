@@ -1,7 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import AdmZip from 'adm-zip';
 import pointOnFeature from '@turf/point-on-feature';
 import booleanPointInPolygon from '@turf/boolean-point-in-polygon';
 import { simplifyRing } from './simplify-ring.mjs';
@@ -111,7 +114,7 @@ function readWithBounds(filename) {
     return features;
 }
 
-export function buildLocationIndex(directory = path.join(root, 'dist/geojson'), { metadataDirectory = path.join(root, '.geojson.cache') } = {}) {
+export function buildLocationIndex(directory, { metadataDirectory = path.join(root, '.geojson.cache') } = {}) {
     const countries = countryDefinitions();
     const catalog = {};
     const index = {};
@@ -273,9 +276,79 @@ export function validateRegionTranslations(directory = path.join(root, 'dist/geo
     });
 }
 
+const distribution = path.join(root, 'dist/geojson');
+const distributedMetadata = ['manifest.json', 'catalog.json', 'geometry.json', 'locations.json'];
+
+export function packageGeoJson(directory, output = distribution) {
+    const read = (name) => JSON.parse(fs.readFileSync(path.join(directory, name), 'utf8'));
+    const manifest = read('manifest.json');
+    const paths = Object.keys(read('geometry.json')).sort();
+    const index = read('administrative-geometry.json');
+
+    fs.mkdirSync(output, { recursive: true });
+    for (const country of Object.keys(manifest).sort()) {
+        const files = paths.filter((file) => file.startsWith(`${country}/`));
+        if (!files.length || files.some((file) => !Object.hasOwn(index, file))) {
+            throw new Error(`Incomplete geometry index for ${country}.`);
+        }
+
+        const zip = new AdmZip();
+        for (const file of files) {
+            zip.addFile(file, fs.readFileSync(path.join(directory, file)));
+        }
+        const countryIndex = Object.fromEntries(files.map((file) => [file, index[file]]));
+        zip.addFile(`${country}/administrative-geometry.json`, Buffer.from(JSON.stringify(countryIndex)));
+
+        const archiveDate = new Date(1980, 0, 1);
+        for (const entry of zip.getEntries()) {
+            entry.header.time = archiveDate;
+        }
+
+        const archive = zip.toBuffer();
+        const checksum = createHash('sha256').update(archive).digest('hex');
+        fs.writeFileSync(path.join(output, `${country}.zip`), archive);
+        fs.writeFileSync(path.join(output, `${country}.zip.sha256`), `${checksum}\n`);
+    }
+
+    for (const filename of distributedMetadata) {
+        fs.copyFileSync(path.join(directory, filename), path.join(output, filename));
+    }
+    for (const filename of fs.readdirSync(output)) {
+        const match = /^([A-Z]{3})\.zip(?:\.sha256)?$/.exec(filename);
+        if (match && !Object.hasOwn(manifest, match[1])) {
+            fs.rmSync(path.join(output, filename));
+        }
+    }
+}
+
+export async function withGeoJsonWorkspace(callback) {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'filament-leaflet-geojson-'));
+    try {
+        const manifest = path.join(distribution, 'manifest.json');
+        fs.copyFileSync(manifest, path.join(directory, 'manifest.json'));
+        const countries = Object.keys(JSON.parse(fs.readFileSync(manifest, 'utf8')));
+        for (const country of countries) {
+            const archive = new AdmZip(path.join(distribution, `${country}.zip`));
+            for (const entry of archive.getEntries()) {
+                if (/^adm[012]\.geojson$/.test(entry.name)) {
+                    archive.extractEntryTo(entry, directory, true, false);
+                }
+            }
+        }
+        return await callback(directory);
+    } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+    }
+}
+
+export function rebuildGeoJsonMetadata(directory, options) {
+    const index = buildLocationIndex(directory, options);
+    console.log(validateRegionTranslations(directory).trim());
+    generateCountryClasses(directory);
+    packageGeoJson(directory);
+    console.log(`Indexed and packaged ${Object.keys(index).length} countries.`);
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-    const index = buildLocationIndex();
-    generateCountryClasses(path.join(root, 'dist/geojson'));
-    console.log(validateRegionTranslations().trim());
-    console.log(`Indexed ${Object.keys(index).length} countries for administrative location resolution.`);
+    await withGeoJsonWorkspace(rebuildGeoJsonMetadata);
 }

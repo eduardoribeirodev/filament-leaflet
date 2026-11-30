@@ -123,12 +123,11 @@ export async function simplifyGeometryDirectory(directory, { outputDirectory = d
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-    const directory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist/geojson');
-    await simplifyGeometryDirectory(directory, { onCountry: (report) => console.log(
-        `${report.country}: ${report.beforeVertices.toLocaleString('en-US')} -> ${report.afterVertices.toLocaleString('en-US')} vertices`,
-    ) });
-    const { buildLocationIndex, generateCountryClasses, validateRegionTranslations } = await import('./build-location-index.mjs');
-    buildLocationIndex(directory);
-    generateCountryClasses(directory);
-    console.log(validateRegionTranslations(directory).trim());
+    const { rebuildGeoJsonMetadata, withGeoJsonWorkspace } = await import('./build-location-index.mjs');
+    await withGeoJsonWorkspace(async (directory) => {
+        await simplifyGeometryDirectory(directory, { onCountry: (report) => console.log(
+            `${report.country}: ${report.beforeVertices.toLocaleString('en-US')} -> ${report.afterVertices.toLocaleString('en-US')} vertices`,
+        ) });
+        rebuildGeoJsonMetadata(directory);
+    });
 }

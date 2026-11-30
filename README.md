@@ -30,7 +30,7 @@ Publish the assets:
 php artisan filament:assets
 ```
 
-This publishes the Leaflet stylesheet, Alpine components, and their shared map code. Each map type loads its own component on demand. All map types share the same stylesheet and Leaflet module. Run the command again after updating the package to refresh the published assets. To use the bundled administrative boundaries, also [publish the GeoJSON files](#publish-administrative-geojson).
+This publishes the Leaflet stylesheet, Alpine components, and their shared map code. Each map type loads its own component on demand. All map types share the same stylesheet and Leaflet module. Run the command again after updating the package to refresh the published assets. To use the administrative boundaries, also [install the GeoJSON files](#publish-administrative-geojson).
 
 ## Configuration
 
@@ -1476,7 +1476,7 @@ All values in a layer must belong to one source level. Finite numeric values are
 
 `level()` controls display independently of the source data. It accepts `AdministrativeLevel::Country`, `State`, `Municipality` or `Auto`, and also supports a closure returning an enum. Auto is the default and advances only as far as the supplied data. A fixed level more detailed than the values, or coarser than the explicit geographical scope, throws an exception.
 
-An `AdministrativeBoundary` without `restrictTo()` infers countries from the supplied IDs and can explore their complete hierarchy up to the source level. Empty helper results are ordinary arrays and carry no country or level information. An empty array uses the explicit scope, or all bundled countries when no scope is selected, and renders ordinary geometry. To keep a filtered dashboard on a specific country and level when no rows match, set both explicitly:
+An `AdministrativeBoundary` without `restrictTo()` infers countries from the supplied IDs and can explore their complete hierarchy up to the source level. Empty helper results are ordinary arrays and carry no country or level information. An empty array uses the explicit scope, or all supported countries when no scope is selected, and renders ordinary geometry. To keep a filtered dashboard on a specific country and level when no rows match, set both explicitly:
 
 ```php
 AdministrativeBoundary::make()
@@ -1498,7 +1498,7 @@ $state = $resolver->resolve($point, AdministrativeLevel::State);
 $country = $resolver->resolve($point, AdministrativeLevel::Country, country: 'BRA');
 ```
 
-ADM2 is the default. Each level checks its own polygons, so an ambiguous municipality can still resolve to a state or country. The optional named `country` argument uses ISO3. The resolver returns null for invalid coordinates, locations outside the bundled coverage and locations matching more than one polygon at the requested level.
+ADM2 is the default. Each level checks its own polygons, so an ambiguous municipality can still resolve to a state or country. The optional named `country` argument uses ISO3. The resolver returns null for invalid coordinates, locations outside the installed coverage and locations matching more than one polygon at the requested level.
 
 Auto uses actual screen coverage and typical municipal size. It shows municipalities only in the focused state, keeping surrounding states at ADM1 and other countries at ADM0. Clicking a state opens its municipalities. Click focus is released when moving away or on the first zoom reduction. The country/state and state/municipality transitions use symmetric entry and exit thresholds. Alaska, Hawaii and the US mainland are evaluated as separate regions. Pending loads use the existing source cache and stale responses cannot replace the geometry for a newer view. Map movement executes no SQL.
 
@@ -1506,27 +1506,38 @@ Country helpers have no `make()`, `values()`, `level()`, `id()` or styling metho
 
 #### Publish Administrative GeoJSON
 
-Choose which countries to publish:
+Enable the PHP ZIP extension and choose which countries to install:
 
 ```bash
 php artisan filament-leaflet:install-geojson
 ```
 
-For each selected country, the command publishes all available levels (ADM0, ADM1 and ADM2) from the bundled files. To publish all seven countries without prompting, run:
+The command downloads one ZIP per selected country from the GitHub release matching your installed Composer package version. It verifies each ZIP against its SHA-256 checksum and publishes all available levels (ADM0, ADM1 and ADM2) under `public/vendor/filament-leaflet/geojson`. The package includes the country catalog and location metadata. The browser and the PHP coordinate resolver read the installed files locally.
+
+Use `--contries` with a comma-separated list of ISO3 codes, or install all available countries with `--all`:
 
 ```bash
+php artisan filament-leaflet:install-geojson --contries=BRA,USA
 php artisan filament-leaflet:install-geojson --all
 ```
 
-If you publish only some countries, limit each administrative layer to countries you installed. For example, after publishing Brazil, use `AdministrativeBoundary::make()->restrictTo(Brazil::country())`. A copy failure makes the command return a nonzero exit code. Rerun it after fixing the reported error.
+For offline deployments, put the matching release’s ZIPs and their `.zip.sha256` files in a local directory. A source checkout already includes these files in `dist/geojson`. The full `npm run build:geojson` rebuilds the datasets and refreshes the archives there.
+
+```bash
+php artisan filament-leaflet:install-geojson --contries=BRA --from=/path/to/archives
+```
+
+Rerun the command when upgrading from a version that bundled GeoJSON or when updating to a new release. The installer replaces each selected country's directory, including its coordinate lookup index.
+
+If you publish only some countries, limit each administrative layer to countries you installed. For example, after publishing Brazil, use `AdministrativeBoundary::make()->restrictTo(Brazil::country())`. An installation failure makes the command return a nonzero exit code. Rerun it after fixing the reported error.
 
 GeoJSON files are fetched on demand and cached for the life of the map. Switching levels preserves the map's center and zoom, and keeps the previous geometry visible while loading the next one or if loading fails. `fitBounds()` can frame the initial data; automatic level switches do not reframe the map. The same logical layer and its group, popup, tooltip, and click action are preserved across switches. For Livewire updates, assign an explicit `id()` when the layer should retain its identity as its configuration changes.
 
 Built-in sources include small bounding boxes generated from the bundled geometry at all administrative levels. Each feature also includes a build-time `bbox`, so viewport filtering does not traverse its coordinates in the browser. Offscreen countries do not download their country/state files, and at municipal zoom only intersecting state files load. Pans are checked after movement ends (with a short debounce). Within downloaded files, readonly layers draw only features whose bounds intersect the viewport; moving inside the same visible feature set does not rebuild geometry. Returning uses the existing source cache. This uses static GeoJSON requests, with no new Laravel endpoint or database queries on movement. Totals and color scales continue to use all supplied values, so moving the viewport does not change their meaning.
 
-All layers use the same bundled `adm0.geojson`, `adm1.geojson` and `adm2.geojson` files at every zoom, including editable layers. Geometry is simplified at build time with Mapshaper's topology-aware Douglas–Peucker algorithm and a 25-metre distance tolerance. Files belonging to a country are processed together, preserving shared borders, every polygon component and hole, IDs and names. No separate geometry variants are distributed. The coordinate resolver uses these same files, so points close to a border can resolve differently from the unsimplified source. After updating, run the installer again for the countries you use to refresh their files and remove obsolete variants.
+All layers use the same installed `adm0.geojson`, `adm1.geojson` and `adm2.geojson` files at every zoom, including editable layers. Geometry is simplified at build time with Mapshaper's topology-aware Douglas–Peucker algorithm and a 25-metre distance tolerance. Files belonging to a country are processed together, preserving shared borders, every polygon component and hole, IDs and names. No separate geometry variants are distributed. The coordinate resolver uses these same files, so points close to a border can resolve differently from the unsimplified source. After updating, run the installer again for the countries you use to refresh their files and remove obsolete variants.
 
-`npm run build:geojson` applies simplification automatically after downloading and splitting source geometry. `npm run build:simplify` simplifies existing bundled files and regenerates their indexes and country classes. Each file records the method, distance and a geometry checksum; repeating the command skips unchanged simplified geometry to avoid cumulative detail loss. To change the tolerance or combine updated and previously simplified files, rebuild from source with `build:geojson`. `npm run build:locations` rebuilds only the catalogs, spatial indexes, bounds metadata and generated country classes from the existing geometry.
+`npm run build:geojson` applies simplification automatically after downloading and splitting source geometry. `npm run build:simplify` extracts the existing archives, simplifies the geometry and refreshes the ZIPs, indexes and country classes. Each file records the method, distance and a geometry checksum; repeating the command skips unchanged simplified geometry to avoid cumulative detail loss. To change the tolerance or combine updated and previously simplified files, rebuild from source with `build:geojson`. `npm run build:locations` extracts the existing archives and rebuilds the catalogs, spatial indexes, bounds metadata and country classes without downloading geometry.
 
 During native pan/zoom animations, pending loads may finish into the cache but cannot replace displayed paths. At movement end, the latest viewport and zoom are resolved. A buffered viewport reduces blank edges during animation, and features that remain visible retain their Leaflet path instances, including neighboring states and countries when another region changes level. New geometry is prepared in small batches between animation frames. Readonly Canvas paths are also projected in those batches, remaining invisible and noninteractive until the replacement is ready. Navigation, configuration updates and removal cancel unfinished preparation and discard its staged paths. Style and data changes still update the affected features. A single very large feature remains a synchronous Leaflet operation.
 

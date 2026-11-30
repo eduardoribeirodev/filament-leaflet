@@ -51,7 +51,7 @@ export default defineConfig({
         },
         ...(process.env.BUILD_GEOJSON === 'true' ? [geojsonSplitPlugin({
             countries: ['DEU', 'USA', 'ESP', 'FRA', 'ITA', 'BRA', 'PRT'],
-            outDir: 'dist/geojson'
+            outDir: 'build/geojson'
         })] : []),
     ],
 });

@@ -4,15 +4,13 @@ namespace EduardoRibeiroDev\FilamentLeaflet\Support;
 
 use EduardoRibeiroDev\FilamentLeaflet\Enums\AdministrativeLevel;
 use EduardoRibeiroDev\FilamentLeaflet\ValueObjects\Coordinate;
+use Illuminate\Container\Container;
+use Illuminate\Foundation\Application;
 use InvalidArgumentException;
 use RuntimeException;
 
 class MunicipalityResolver
 {
-    private const DIRECTORY = __DIR__ . '/../../dist/geojson/';
-
-    private static ?array $index = null;
-
     private array $resolved = [];
 
     /** Resolve a point against the polygons at the requested level. The optional country uses ISO3. */
@@ -34,16 +32,49 @@ class MunicipalityResolver
             $this->resolved = [];
         }
 
-        return $this->resolved[$key] = $this->find($point, $level, $country);
+        $app = Container::getInstance();
+        if (!$app instanceof Application) {
+            return null;
+        }
+
+        $directory = $app->publicPath('vendor/filament-leaflet/geojson') . '/';
+        $lockPath = dirname(rtrim($directory, '/')) . '/.geojson.lock';
+        $lock = is_file($lockPath) ? fopen($lockPath, 'r') : false;
+        try {
+            if ($lock !== false && !flock($lock, LOCK_SH)) {
+                throw new RuntimeException('Could not acquire the GeoJSON read lock.');
+            }
+
+            return $this->resolved[$key] = $this->find($point, $level, $country, $directory, $this->installedIndexes($directory, $country));
+        } finally {
+            if ($lock !== false) {
+                fclose($lock);
+            }
+        }
     }
 
-    private function find(Coordinate $point, AdministrativeLevel $level, ?string $country): ?string
+    private function installedIndexes(string $directory, ?string $country): iterable
     {
-        self::$index ??= json_decode(file_get_contents(self::DIRECTORY . 'administrative-geometry.json'), true, 512, JSON_THROW_ON_ERROR);
+        foreach (array_keys(LocationIndex::countries()) as $iso) {
+            if ($country !== null && $iso !== $country) {
+                continue;
+            }
+
+            yield from $this->readIndex("$directory$iso/administrative-geometry.json");
+        }
+    }
+
+    private function readIndex(string $path): array
+    {
+        return is_file($path) ? json_decode(file_get_contents($path), true, 512, JSON_THROW_ON_ERROR) : [];
+    }
+
+    private function find(Coordinate $point, AdministrativeLevel $level, ?string $country, string $directory, iterable $index): ?string
+    {
         $suffix = '/adm' . $level->value . '.geojson';
         $match = null;
 
-        foreach (self::$index as $path => $features) {
+        foreach ($index as $path => $features) {
             if (!str_ends_with($path, $suffix)) continue;
             $iso = explode('/', $path, 2)[0];
             if ($country !== null && $iso !== $country) continue;
@@ -55,10 +86,10 @@ class MunicipalityResolver
                 if (($parents !== null && !isset($parents[$id])) || !$this->inBounds($point, $box)) continue;
 
                 // Read only the indexed feature, even when its source contains a whole country.
-                $json = file_get_contents(self::DIRECTORY . $path, false, null, $offset, $length);
+                $json = file_get_contents($directory . $path, false, null, $offset, $length);
                 $feature = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
                 if (($feature['properties']['shapeID'] ?? null) !== $id) {
-                    throw new RuntimeException('Administrative geometry and index differ. Run npm run build:locations.');
+                    throw new RuntimeException('Administrative geometry and index differ. Reinstall the GeoJSON files for this release.');
                 }
                 if (!$this->covers($point, $feature['geometry'])) continue;
                 if ($match !== null && $match !== $id) return null;

@@ -7,6 +7,22 @@ use EduardoRibeiroDev\FilamentLeaflet\Support\LocationIndex;
 use EduardoRibeiroDev\FilamentLeaflet\Support\MunicipalityResolver;
 use EduardoRibeiroDev\FilamentLeaflet\ValueObjects\Coordinate;
 
+$workspace = sys_get_temp_dir() . '/filament-leaflet-resolver-' . bin2hex(random_bytes(8));
+$application = new \Illuminate\Foundation\Application($workspace);
+$filesystem = new \Illuminate\Filesystem\Filesystem;
+$application->instance('files', $filesystem);
+\Illuminate\Support\Facades\Facade::setFacadeApplication($application);
+register_shutdown_function(static fn () => $filesystem->deleteDirectory($workspace));
+
+$command = new \EduardoRibeiroDev\FilamentLeaflet\Console\Commands\InstallGeoJsonCommand;
+$command->setLaravel($application);
+$installer = new \Symfony\Component\Console\Tester\CommandTester($command);
+$status = $installer->execute([
+    '--contries' => 'BRA,USA,ESP',
+    '--from' => __DIR__ . '/../dist/geojson',
+]);
+check($status === 0, $installer->getDisplay());
+
 $resolver = new MunicipalityResolver;
 foreach ([
     [-15.6014, -56.0979, 'BRA', 'MT', '56859067B53289335762080'], // Cuiabá

@@ -12,6 +12,6 @@ This is a Laravel package that integrates Leaflet with Filament 4 and 5. PHP cod
 
 ## Administrative GeoJSON
 
-- The package ships geometry and indexes in `dist/geojson/`. The `filament-leaflet:install-geojson` Artisan command publishes all available levels for each selected country. Use `--all` for unattended publication of every country. In an app that publishes a subset, set the layer scope to the installed countries.
+- The repository tracks one ZIP and checksum per country plus the runtime metadata in `dist/geojson/`. Composer distributions include the metadata. GitHub Releases hosts the ZIPs and checksums. The `filament-leaflet:install-geojson` Artisan command publishes all available levels for each selected country. Use `--all` for unattended publication of every country. In an app that publishes a subset, set the layer scope to the installed countries.
 - Country helpers under `src/Countries/` resolve administrative IDs. `AdministrativeBoundary` builds the actual map layer.
 - Use `npm run build:locations` to regenerate indexes and country classes from existing geometry, `npm run build:simplify` to simplify bundled geometry and regenerate indexes, and `npm run build:geojson` to download and rebuild the datasets from source. Geometry rebuilds can produce large diffs, so run them when the task calls for a dataset change.
