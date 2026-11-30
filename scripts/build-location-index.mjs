@@ -308,7 +308,7 @@ export function validateRegionTranslations(directory = path.join(root, 'dist/geo
 }
 
 const distribution = path.join(root, 'dist/geojson');
-const distributedMetadata = ['manifest.json', 'catalog.json', 'geometry.json'];
+const distributedMetadata = ['catalog.json', 'geometry.json'];
 
 export function geoJsonSource(metadata) {
     return {
@@ -375,11 +375,11 @@ export function packageGeoJson(directory, output = distribution) {
         }
 
         const archive = zip.toBuffer();
-        const checksum = createHash('sha256').update(archive).digest('hex');
+        manifest[country].sha256 = createHash('sha256').update(archive).digest('hex');
         fs.writeFileSync(path.join(output, `${country}.zip`), archive);
-        fs.writeFileSync(path.join(output, `${country}.zip.sha256`), `${checksum}\n`);
     }
 
+    fs.writeFileSync(path.join(output, 'manifest.json'), JSON.stringify(manifest, null, 2));
     for (const filename of distributedMetadata) {
         fs.copyFileSync(path.join(directory, filename), path.join(output, filename));
     }
@@ -396,7 +396,7 @@ export function packageGeoJson(directory, output = distribution) {
     }
     fs.rmSync(path.join(output, 'locations.json'), { force: true });
     for (const filename of fs.readdirSync(output)) {
-        const match = /^([A-Z]{3})\.zip(?:\.sha256)?$/.exec(filename);
+        const match = /^([A-Z]{3})\.zip$/.exec(filename);
         if (match && !Object.hasOwn(manifest, match[1])) {
             fs.rmSync(path.join(output, filename));
         }

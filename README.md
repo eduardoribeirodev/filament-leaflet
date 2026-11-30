@@ -1512,7 +1512,7 @@ Enable the PHP ZIP extension and choose which countries to install:
 php artisan filament-leaflet:install-geojson
 ```
 
-The command downloads one ZIP per selected country from the GitHub release matching your installed Composer package version. It verifies each ZIP against its SHA-256 checksum and publishes all available levels (ADM0, ADM1 and ADM2) under `public/vendor/filament-leaflet/geojson`. The package includes the country catalog and location metadata. The browser and the PHP coordinate resolver read the installed files locally.
+The command downloads one ZIP per selected country from the GitHub release matching your installed Composer package version. It verifies each ZIP against the SHA-256 checksum in the bundled manifest and publishes all available levels (ADM0, ADM1 and ADM2) under `public/vendor/filament-leaflet/geojson`. The package includes the country catalog and location metadata. The browser and the PHP coordinate resolver read the installed files locally.
 
 Use `--contries` with a comma-separated list of ISO3 codes, or install all available countries with `--all`:
 
@@ -1521,7 +1521,7 @@ php artisan filament-leaflet:install-geojson --contries=BRA,USA
 php artisan filament-leaflet:install-geojson --all
 ```
 
-For offline deployments, put the matching release’s ZIPs and their `.zip.sha256` files in a local directory. A source checkout already includes these files in `dist/geojson`. The full `npm run build:geojson` rebuilds the datasets and refreshes the archives there.
+For offline deployments, put the matching release’s ZIPs in a local directory. A source checkout already includes these files in `dist/geojson`. The full `npm run build:geojson` rebuilds the datasets and refreshes the archives there.
 
 ```bash
 php artisan filament-leaflet:install-geojson --contries=BRA --from=/path/to/archives

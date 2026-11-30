@@ -74,7 +74,12 @@ class InstallGeoJsonCommand extends Command
                 }
 
                 $paths[] = "$country/administrative-geometry.json";
-                $this->installCountry($country, $paths, $source, $url);
+                $checksum = $manifest[$country]['sha256'] ?? null;
+                if (!is_string($checksum) || !preg_match('/^[a-f0-9]{64}$/D', $checksum)) {
+                    throw new RuntimeException("Missing or invalid SHA-256 checksum in the manifest for $country.");
+                }
+
+                $this->installCountry($country, $paths, $checksum, $source, $url);
             }
         } catch (Throwable $exception) {
             $this->error('Could not install GeoJSON files: ' . $exception->getMessage());
@@ -97,7 +102,7 @@ class InstallGeoJsonCommand extends Command
         return 'https://github.com/eduardoribeirodev/filament-leaflet/releases/download/' . rawurlencode($tag);
     }
 
-    private function installCountry(string $country, array $paths, ?string $source, ?string $url): void
+    private function installCountry(string $country, array $paths, string $checksum, ?string $source, ?string $url): void
     {
         $public = public_path('vendor/filament-leaflet/geojson');
         $staging = dirname($public) . '/.geojson-' . bin2hex(random_bytes(8));
@@ -107,26 +112,16 @@ class InstallGeoJsonCommand extends Command
             $archive = "$staging/$country.zip";
             if ($source !== null) {
                 $archive = rtrim($source, '/\\') . "/$country.zip";
-                $checksum = File::get("$archive.sha256");
             } else {
                 Http::connectTimeout(10)
                     ->timeout(120)
                     ->withOptions(['sink' => $archive])
                     ->get("$url/$country.zip")
                     ->throw();
-
-                $checksum = Http::connectTimeout(10)
-                    ->timeout(30)
-                    ->get("$url/$country.zip.sha256")
-                    ->throw()
-                    ->body();
             }
 
-            $checksum = strtolower(trim($checksum));
-            if (
-                !File::isFile($archive) || !preg_match('/^[a-f0-9]{64}$/D', $checksum)
-                || !hash_equals($checksum, hash_file('sha256', $archive))
-            ) {
+            $archiveChecksum = File::isFile($archive) ? hash_file('sha256', $archive) : false;
+            if ($archiveChecksum === false || !hash_equals($checksum, $archiveChecksum)) {
                 throw new RuntimeException("Invalid archive or SHA-256 checksum for $country.");
             }
 

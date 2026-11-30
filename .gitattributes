@@ -18,4 +18,3 @@
 /resources/js              export-ignore
 /resources/css             export-ignore
 /dist/geojson/*.zip        export-ignore
-/dist/geojson/*.zip.sha256 export-ignore
