@@ -78,17 +78,17 @@ class AdministrativeBoundary extends Boundary
 
     private function aggregateValues(array $data): array
     {
-        $regions = LocationIndex::regions();
         $totals = [0 => [], 1 => [], 2 => []];
         foreach ($data['values'] as $id => $value) {
             $totals[$data['dataLevel']][$id] = $value;
             if ($value === null) {
                 continue;
             }
-            $parent = $regions[$id]['parent'];
+            $parent = LocationIndex::region($id)['parent'];
             while ($parent !== null) {
-                $this->addValue($totals[$regions[$parent]['level']], $parent, $value);
-                $parent = $regions[$parent]['parent'];
+                $region = LocationIndex::region($parent);
+                $this->addValue($totals[$region['level']], $parent, $value);
+                $parent = $region['parent'];
             }
         }
 
@@ -97,7 +97,6 @@ class AdministrativeBoundary extends Boundary
 
     private function normalizeValueData(): array
     {
-        $regions = LocationIndex::regions();
         $input = $this->values === null ? [] : $this->evaluate($this->values);
         if (!is_array($input)) {
             throw new InvalidArgumentException('values() must return a shapeID-to-value array or a list of those arrays.');
@@ -111,7 +110,7 @@ class AdministrativeBoundary extends Boundary
                 throw new InvalidArgumentException('values() expects shapeID-to-value arrays.');
             }
             foreach ($block as $id => $value) {
-                $region = is_string($id) ? ($regions[$id] ?? null) : null;
+                $region = is_string($id) ? LocationIndex::region($id) : null;
                 if ($region === null) {
                     throw new InvalidArgumentException("Unknown administrative shapeID: {$id}.");
                 }
@@ -128,7 +127,7 @@ class AdministrativeBoundary extends Boundary
 
         $groups = [];
         foreach ($ids as $id) {
-            $region = $regions[$id];
+            $region = LocationIndex::region($id);
             if ($region['level'] > $dataLevel) {
                 throw new InvalidArgumentException('Values must be at the same administrative level as the scope or a more detailed level.');
             }
@@ -158,9 +157,8 @@ class AdministrativeBoundary extends Boundary
         if (!is_array($ids) || !array_is_list($ids) || $ids === []) {
             throw new InvalidArgumentException('restrictTo() must return a shapeID or a nonempty list of shapeIDs.');
         }
-        $regions = LocationIndex::regions();
         foreach ($ids as $id) {
-            if (!is_string($id) || !isset($regions[$id])) {
+            if (!is_string($id) || LocationIndex::region($id) === null) {
                 throw new InvalidArgumentException('restrictTo() expects existing administrative shapeIDs.');
             }
         }
@@ -196,13 +194,19 @@ class AdministrativeBoundary extends Boundary
         }
 
         $descriptors = [];
+        $includeFocusGeometry = count($prepared['groups']) <= 40;
         foreach ($prepared['groups'] as $key => $group) {
             if ($maximum < $group['minLevel']) {
                 throw new InvalidArgumentException('The display level cannot exceed the geographical scope.');
             }
             $states = $this->selectedStates($group);
+            $available = 0;
+            if (LocationIndex::geometry($group['country'] . '/adm1.geojson') !== null) {
+                $available = array_filter(array_column($states, 'path')) === [] ? 1 : 2;
+            }
+            $countryMaximum = min($maximum, $available);
             $levels = [];
-            foreach ($automatic ? range($group['minLevel'], $maximum) : [$maximum] as $level) {
+            foreach ($automatic ? range($group['minLevel'], $countryMaximum) : [$countryMaximum] as $level) {
                 $values = array_filter($prepared['values'][$level], fn (string $id): bool => LocationIndex::containsAny($group['ids'], $id), ARRAY_FILTER_USE_KEY);
                 $levels[$level] = [
                     'source' => $this->sourceForLevel($group, $states, $level),
@@ -210,12 +214,12 @@ class AdministrativeBoundary extends Boundary
                     'visualization' => $prepared['hasValues'] ? $this->getVisualization($values) : null,
                 ];
             }
-            $administrative = ['dataLevel' => $maximum, 'minLevel' => $group['minLevel'],
-                'zoomLevels' => $automatic ? [] : [['minZoom' => 0, 'level' => $maximum]], 'levels' => $levels];
+            $administrative = ['dataLevel' => $countryMaximum, 'minLevel' => $group['minLevel'],
+                'zoomLevels' => $automatic ? [] : [['minZoom' => 0, 'level' => $countryMaximum]], 'levels' => $levels];
             if ($automatic) {
-                $administrative['auto'] = $this->autoMetadata($group, $states, $maximum);
+                $administrative['auto'] = $this->autoMetadata($group, $states, $countryMaximum, $includeFocusGeometry);
             }
-            $descriptors[$key] = ['administrative' => $administrative] + $levels[$maximum];
+            $descriptors[$key] = ['administrative' => $administrative] + $levels[$countryMaximum];
         }
         // Countries share the same color domain for each administrative level.
         foreach ([0, 1, 2] as $level) {
@@ -243,7 +247,7 @@ class AdministrativeBoundary extends Boundary
     {
         $ids = $group['ids'];
         if ($group['minLevel'] === 2) {
-            $ids = array_map(fn (string $id): string => LocationIndex::regions()[$id]['parent'], $ids);
+            $ids = array_map(fn (string $id): string => LocationIndex::region($id)['parent'], $ids);
         }
 
         return array_filter(LocationIndex::states($group['country']), fn (array $state): bool =>
@@ -272,7 +276,7 @@ class AdministrativeBoundary extends Boundary
             $source['bounds'] = $entry['bounds'];
             if ($group['minLevel'] === 2) {
                 $source['featureIds'] = array_values(array_intersect(array_column($entry['cities'], 0), $group['ids']));
-                $source['bounds'] = LocationIndex::mergeBounds(array_map(fn (string $id): ?array => LocationIndex::regions()[$id]['bounds'], $source['featureIds']));
+                $source['bounds'] = LocationIndex::mergeBounds(array_map(fn (string $id): ?array => LocationIndex::region($id)['bounds'], $source['featureIds']));
             } elseif ($entry['path'] === "{$country}/adm2.geojson") {
                 $source['featureIds'] = array_column($entry['cities'], 0);
             }
@@ -297,12 +301,12 @@ class AdministrativeBoundary extends Boundary
         return count($sources) === 1 ? $sources[0] : ['type' => 'collection', 'value' => $sources];
     }
 
-    private function autoMetadata(array $group, array $states, int $maximum): array
+    private function autoMetadata(array $group, array $states, int $maximum, bool $includeFocusGeometry): array
     {
         $metadata = [];
         foreach ($states as $code => $entry) {
             $metadata[] = ['code' => (string) $code, 'key' => $entry['featureId'], 'featureId' => $entry['featureId'],
-                'bounds' => $entry['focusBounds'] ?? $entry['bounds'], 'geometry' => $entry['focusGeometry'],
+                'bounds' => $entry['focusBounds'] ?? $entry['bounds'], 'geometry' => $includeFocusGeometry ? $entry['focusGeometry'] : null,
                 'cityCount' => count($entry['cities']), 'citySpan' => $entry['citySpan'],
                 'available' => $maximum === 2 && $entry['path'] !== null];
         }

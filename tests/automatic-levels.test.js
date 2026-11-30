@@ -42,7 +42,10 @@ test('click focus survives fitting narrow regions even when their area coverage 
     assert.equal(selectAutoBoundaryLevel(administrative, distant, null, { state: 'NARROW' }).overrideActive, false);
 });
 
-const bundledIndex = JSON.parse(readFileSync(new URL('../dist/geojson/locations.json', import.meta.url)));
+const bundledCatalog = JSON.parse(readFileSync(new URL('../dist/geojson/catalog.json', import.meta.url)));
+const bundledIndex = Object.fromEntries(Object.keys(bundledCatalog).map((country) => [
+    country, JSON.parse(readFileSync(new URL(`../dist/geojson/locations/${country}.json`, import.meta.url))),
+]));
 const bundledDisplays = JSON.parse(readFileSync(new URL('../dist/geojson/geometry.json', import.meta.url)));
 const realCountry = (countryCode) => ({ administrative: { levels: { 0: {}, 1: {}, 2: {} }, auto: {
     contextual: true, countryCode, countryBounds: bundledDisplays[`${countryCode}/adm1.geojson`].bounds,

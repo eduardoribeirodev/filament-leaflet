@@ -6,6 +6,7 @@ use EduardoRibeiroDev\FilamentLeaflet\Enums\AdministrativeLevel;
 use EduardoRibeiroDev\FilamentLeaflet\Layers\Boundaries\Boundary;
 use EduardoRibeiroDev\FilamentLeaflet\Layers\Boundaries\AdministrativeBoundary;
 use EduardoRibeiroDev\FilamentLeaflet\Countries\UnitedStates;
+use EduardoRibeiroDev\FilamentLeaflet\Countries\VaticanCity;
 use EduardoRibeiroDev\FilamentLeaflet\Support\LocationIndex;
 use EduardoRibeiroDev\FilamentLeaflet\Countries\Brazil;
 use EduardoRibeiroDev\FilamentLeaflet\Countries\Italy;
@@ -96,7 +97,7 @@ $municipalScope = AdministrativeBoundary::make()->restrictTo(Brazil::city('MT', 
 check(array_keys($municipalScope['levels']) === [2], 'A city scope must draw only ADM2 at every zoom.');
 check($municipalScope['levels'][2]['source']['featureIds'] === [$cuiaba], 'A city scope must filter its exact polygon.');
 check($municipalScope['levels'][2]['visualization']['values'] === [$cuiaba => 7], 'City scopes must exclude neighboring city values.');
-check($municipalScope['levels'][2]['source']['bounds'] === LocationIndex::regions()[$cuiaba]['bounds'], 'Initial city bounds must fit the city rather than the whole state.');
+check($municipalScope['levels'][2]['source']['bounds'] === LocationIndex::region($cuiaba)['bounds'], 'Initial city bounds must fit the city rather than the whole state.');
 
 $overlap = AdministrativeBoundary::make()->restrictTo([Brazil::country(), Brazil::state('MT')])->values([$cuiaba => 5])->toArray();
 check(count($overlap['administrative']['countries']) === 1, 'Overlapping scopes must not duplicate polygons.');
@@ -117,13 +118,15 @@ check(($empty['visualization'] ?? null) === null, 'Geometry-only layers must pre
 $emptyStates = AdministrativeBoundary::make()->restrictTo(Brazil::country())->values(Brazil::states([]))->level(AdministrativeLevel::State)->toArray();
 check(count($emptyStates['administrative']['countries']) === 1 && $emptyStates['administrative']['countries'][0]['administrative']['dataLevel'] === 1, 'Empty data must use the explicitly configured country and display level.');
 $emptyBlocks = AdministrativeBoundary::make()->values([Brazil::states([]), Brazil::cities('MT', [])])->toArray();
-check(count($emptyBlocks['administrative']['countries']) === 7, 'Empty arrays cannot imply a country or source level.');
+check(count($emptyBlocks['administrative']['countries']) === count(LocationIndex::countries()), 'Empty arrays cannot imply a country or source level.');
+$vatican = AdministrativeBoundary::make()->restrictTo(VaticanCity::country())->toArray();
+check(array_keys($vatican['administrative']['countries'][0]['administrative']['levels']) === [0], 'Countries with only ADM0 should never request unavailable subdivisions.');
 
 foreach ([Italy::states(['NORD-EST' => 11]), Spain::states(['MD' => 12]), Portugal::states(['03' => 2]), UnitedStates::states(['SD' => 8])] as $block) {
     $id = array_key_first($block);
     $row = AdministrativeBoundary::make()->values($block)->toArray()['administrative']['countries'][0];
     check($row['administrative']['levels'][1]['visualization']['values'] === $block, 'Countries with missing or nonstandard ISO fields must join by real shapeIDs.');
-    check(isset(LocationIndex::regions()[$id]), 'Every helper must return a known polygon ID.');
+    check(LocationIndex::region($id) !== null, 'Every helper must return a known polygon ID.');
 }
 
 $variable = [$cuiaba => 8];

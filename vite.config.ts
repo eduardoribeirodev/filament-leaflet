@@ -1,7 +1,10 @@
 import { defineConfig } from 'vite';
 import { createHash } from 'node:crypto';
 import path from 'path';
+import { countryDefinitions } from './scripts/build-location-index.mjs';
 import { geojsonSplitPlugin } from './vite-plugins/geojson-split';
+
+const selectedCountries = process.env.GEOJSON_COUNTRIES?.split(',').map((country) => country.trim().toUpperCase());
 
 export default defineConfig({
     build: {
@@ -50,7 +53,8 @@ export default defineConfig({
             },
         },
         ...(process.env.BUILD_GEOJSON === 'true' ? [geojsonSplitPlugin({
-            countries: ['DEU', 'USA', 'ESP', 'FRA', 'ITA', 'BRA', 'PRT'],
+            countries: selectedCountries ?? Object.keys(countryDefinitions()),
+            preserveOtherCountries: selectedCountries !== undefined,
             outDir: 'build/geojson'
         })] : []),
     ],

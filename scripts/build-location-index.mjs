@@ -36,7 +36,7 @@ export function geometryBounds(features) {
 }
 
 const mercator = (lat) => Math.log(Math.tan(Math.PI / 4 + Math.max(-85.0511, Math.min(85.0511, lat)) * Math.PI / 360));
-export function focusGeometry(geometry) {
+export function focusGeometry(geometry, limit = Infinity) {
     if (!geometry || !['Polygon', 'MultiPolygon'].includes(geometry.type)) return null;
     const reduce = (ring) => {
         let reduced = ring;
@@ -45,8 +45,21 @@ export function focusGeometry(geometry) {
         }
         return reduced.map(([lng, lat]) => [Number(lng.toFixed(6)), Number(lat.toFixed(6))]);
     };
-    return { type: geometry.type, coordinates: geometry.type === 'Polygon'
-        ? geometry.coordinates.map(reduce) : geometry.coordinates.map((polygon) => polygon.map(reduce)) };
+    if (geometry.type === 'Polygon') {
+        return { type: geometry.type, coordinates: geometry.coordinates.map(reduce) };
+    }
+
+    // Focus metadata is serialized into the page. Keep the largest parts of highly fragmented boundaries.
+    const polygons = geometry.coordinates.length <= limit ? geometry.coordinates : geometry.coordinates
+        .map((polygon) => {
+            const [west, south, east, north] = geometryBounds([{ geometry: { coordinates: polygon[0] } }]);
+            const area = (east < west ? east + 360 - west : east - west) * (north - south);
+            return { polygon, area };
+        })
+        .sort((a, b) => b.area - a.area)
+        .slice(0, limit)
+        .map(({ polygon }) => polygon);
+    return { type: geometry.type, coordinates: polygons.map((polygon) => polygon.map(reduce)) };
 }
 export function typicalCitySpan(cities) {
     const spans = cities.map((city) => {
@@ -139,7 +152,7 @@ export function buildLocationIndex(directory, { metadataDirectory = path.join(ro
         const country = entry.name;
         const countryDir = path.join(directory, country);
         const features = exists(path.join(countryDir, 'adm1.geojson')) ? read(path.join(countryDir, 'adm1.geojson')) : [];
-        const config = countries[country] ?? definitionFromFeatures(country, features, metadataDirectory);
+        const config = countries[country]?.states ? countries[country] : definitionFromFeatures(country, features, metadataDirectory, countries[country]?.className);
         if (features.length) describe(`${country}/adm1.geojson`, features);
         const countryFile = `${country}/adm0.geojson`;
         if (exists(path.join(directory, countryFile))) {
@@ -166,7 +179,7 @@ export function buildLocationIndex(directory, { metadataDirectory = path.join(ro
                 cities: cities.map((feature) => [feature.properties.shapeID, feature.properties.shapeName, feature.bbox ?? null]),
                 bounds: geometryBounds(cities),
                 focusBounds: feature?.bbox ?? null,
-                focusGeometry: feature ? focusGeometry(feature.geometry) : null,
+                focusGeometry: feature ? focusGeometry(feature.geometry, countries[country]?.states ? Infinity : 256) : null,
                 featureId: feature?.properties.shapeID ?? null,
                 citySpan: typicalCitySpan(cities),
             };
@@ -207,7 +220,17 @@ export function buildLocationIndex(directory, { metadataDirectory = path.join(ro
         }
     };
     remaining(directory);
-    fs.writeFileSync(path.join(directory, 'locations.json'), JSON.stringify(index));
+    const locationDirectory = path.join(directory, 'locations');
+    fs.mkdirSync(locationDirectory, { recursive: true });
+    for (const [country, states] of Object.entries(index)) {
+        fs.writeFileSync(path.join(locationDirectory, `${country}.json`), JSON.stringify(states));
+        if (!catalog[country]) continue;
+        const prefixes = [catalog[country].id];
+        for (const state of Object.values(states)) {
+            prefixes.push(state.featureId, ...state.cities.map(([id]) => id));
+        }
+        catalog[country].shapePrefixes = [...new Set(prefixes.filter(Boolean).map((id) => id.split('B', 1)[0]))].sort();
+    }
     fs.writeFileSync(path.join(directory, 'catalog.json'), JSON.stringify(catalog));
     fs.writeFileSync(path.join(directory, 'geometry.json'), JSON.stringify(displays));
     fs.writeFileSync(path.join(directory, 'administrative-geometry.json'), JSON.stringify(administrativeGeometry));
@@ -216,22 +239,30 @@ export function buildLocationIndex(directory, { metadataDirectory = path.join(ro
     return index;
 }
 
-function definitionFromFeatures(country, features, metadataDirectory) {
+export function definitionFromFeatures(country, features, metadataDirectory, configuredClassName) {
     const metadataFile = path.join(metadataDirectory, `${country}-ADM0-meta.json`);
     const raw = fs.existsSync(metadataFile) ? JSON.parse(fs.readFileSync(metadataFile, 'utf8')) : {};
     const metadata = Array.isArray(raw) ? raw[0] : raw;
     const name = metadata.boundaryName || country;
-    const className = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-zA-Z0-9]+/)
+    const className = configuredClassName ?? name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-zA-Z0-9]+/)
         .filter(Boolean).map((part) => part[0].toUpperCase() + part.slice(1)).join('');
     if (!/^[A-Za-z][A-Za-z0-9]*$/.test(className)) throw new Error(`Cannot generate a class name for ${country}.`);
     const states = {};
     const stateIds = {};
-    for (const feature of features) {
-        const { shapeISO, shapeName } = feature.properties;
-        const code = shapeISO && shapeISO !== 'None' && shapeISO !== country
-            ? shapeISO.split('-').slice(1).join('-') || shapeISO
-            : shapeName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').toUpperCase();
-        if (states[code]) throw new Error(`Duplicate state code ${country}/${code}.`);
+    const codeFromName = (name) => name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').toUpperCase();
+    const codes = features.map(({ properties: { shapeISO, shapeName } }) => (
+        shapeISO && !/^(?:None|N\/A)$/i.test(shapeISO) && !/[\\/]/.test(shapeISO) && shapeISO !== country
+            ? (shapeISO.split('-').slice(1).join('-') || shapeISO).toUpperCase()
+            : codeFromName(shapeName)
+    ));
+    const counts = new Map();
+    for (const code of codes) counts.set(code, (counts.get(code) ?? 0) + 1);
+    for (const [index, feature] of features.entries()) {
+        const { shapeName, shapeID } = feature.properties;
+        const preferred = codes[index];
+        const base = (counts.get(preferred) > 1 ? codeFromName(shapeName) : preferred) || country;
+        const code = Object.hasOwn(states, base) ? `${base}-${shapeID.split('B').at(-1)}` : base;
+        if (Object.hasOwn(states, code)) throw new Error(`Duplicate state code ${country}/${code}.`);
         states[code] = shapeName;
         stateIds[code] = feature.properties.shapeID;
     }
@@ -239,14 +270,13 @@ function definitionFromFeatures(country, features, metadataDirectory) {
 }
 
 const phpString = (value) => `'${String(value).replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`;
-const phpUnion = (values) => [...new Set(values)].sort().map((value) => {
-    if (/[\r\n]|\*\//.test(value)) throw new Error('A catalog value cannot be safely represented in PHPDoc.');
-    return phpString(value);
-}).join('|') || 'string';
+const phpUnion = (values) => {
+    if (values.some((value) => /[\r\n]|\*\//.test(value))) return 'string';
+    return [...new Set(values)].sort().map(phpString).join('|') || 'string';
+};
 
 export function generateCountryClasses(directory, output = path.join(root, 'src/Countries')) {
     const catalog = JSON.parse(fs.readFileSync(path.join(directory, 'catalog.json'), 'utf8'));
-    const locations = JSON.parse(fs.readFileSync(path.join(directory, 'locations.json'), 'utf8'));
     const names = new Set();
     fs.mkdirSync(output, { recursive: true });
     for (const [iso, country] of Object.entries(catalog)) {
@@ -256,8 +286,9 @@ export function generateCountryClasses(directory, output = path.join(root, 'src/
             throw new Error(`Country class name collision: ${name}.`);
         }
         names.add(name);
-        const states = phpUnion(Object.keys(locations[iso] || {}));
-        const cities = phpUnion(Object.values(locations[iso] || {}).flatMap((state) => state.cities.map(([, city]) => city)));
+        const locations = JSON.parse(fs.readFileSync(path.join(directory, 'locations', `${iso}.json`), 'utf8'));
+        const states = phpUnion(Object.keys(locations));
+        const cities = phpUnion(Object.values(locations).flatMap((state) => state.cities.map(([, city]) => city)));
         const methods = [
             [`@param ${states} $code`, 'state(string $code)', 'string', 'parent::state($code)'],
             [`@param ${states} $state\n     * @param ${cities} $name`, 'city(string $state, string $name)', 'string', 'parent::city($state, $name)'],
@@ -277,7 +308,46 @@ export function validateRegionTranslations(directory = path.join(root, 'dist/geo
 }
 
 const distribution = path.join(root, 'dist/geojson');
-const distributedMetadata = ['manifest.json', 'catalog.json', 'geometry.json', 'locations.json'];
+const distributedMetadata = ['manifest.json', 'catalog.json', 'geometry.json'];
+
+export function geoJsonSource(metadata) {
+    return {
+        id: metadata.boundaryID,
+        source: metadata.boundarySource,
+        sourceUrl: metadata.boundarySourceURL,
+        license: metadata.boundaryLicense,
+        licenseUrl: metadata.licenseSource,
+        download: metadata.simplifiedGeometryGeoJSON || metadata.gjDownloadURL,
+    };
+}
+
+function writeDataLicenses(manifest) {
+    const cell = (value) => String(value || 'Unavailable').replaceAll('|', '\\|').replace(/\s+/g, ' ').trim();
+    const label = (value, url) => {
+        const formatted = cell(value);
+        if (!url?.trim()) return formatted;
+        const target = /^https?:\/\//i.test(url) ? url.trim() : `https://${url.trim()}`;
+        return `[${formatted}](<${target.replace(/[<>\s]/g, encodeURIComponent)}>)`;
+    };
+    const rows = [];
+    for (const country of Object.keys(manifest).sort()) {
+        for (const [level, source] of Object.entries(manifest[country].sources ?? {}).sort()) {
+            rows.push(`| ${country} | ${level} | ${label(source.id, source.download)} | ${label(source.source, source.sourceUrl)} | ${label(source.license, source.licenseUrl)} |`);
+        }
+    }
+    fs.writeFileSync(path.join(root, 'DATA-LICENSES.md'), [
+        '# Administrative boundary data licenses',
+        '',
+        'Generated from the metadata recorded for the packaged GeoJSONs. The [MIT license](LICENSE.md) covers the package code.',
+        '',
+        'Boundary data comes from [geoBoundaries gbOpen](https://www.geoboundaries.org/). Filament Leaflet simplifies the geometry and organizes subdivisions for publication.',
+        '',
+        '| ISO3 | Level | geoBoundaries dataset | Original source | Original license |',
+        '| --- | --- | --- | --- | --- |',
+        ...rows,
+        '',
+    ].join('\n'));
+}
 
 export function packageGeoJson(directory, output = distribution) {
     const read = (name) => JSON.parse(fs.readFileSync(path.join(directory, name), 'utf8'));
@@ -313,6 +383,18 @@ export function packageGeoJson(directory, output = distribution) {
     for (const filename of distributedMetadata) {
         fs.copyFileSync(path.join(directory, filename), path.join(output, filename));
     }
+    const locationDirectory = path.join(output, 'locations');
+    fs.mkdirSync(locationDirectory, { recursive: true });
+    for (const country of Object.keys(manifest)) {
+        const filename = `${country}.json`;
+        fs.copyFileSync(path.join(directory, 'locations', filename), path.join(locationDirectory, filename));
+    }
+    for (const filename of fs.readdirSync(locationDirectory)) {
+        if (/^[A-Z]{3}\.json$/.test(filename) && !Object.hasOwn(manifest, filename.slice(0, 3))) {
+            fs.rmSync(path.join(locationDirectory, filename));
+        }
+    }
+    fs.rmSync(path.join(output, 'locations.json'), { force: true });
     for (const filename of fs.readdirSync(output)) {
         const match = /^([A-Z]{3})\.zip(?:\.sha256)?$/.exec(filename);
         if (match && !Object.hasOwn(manifest, match[1])) {
@@ -321,20 +403,25 @@ export function packageGeoJson(directory, output = distribution) {
     }
 }
 
+export function extractGeoJsonArchives(directory, excludes = []) {
+    const manifest = JSON.parse(fs.readFileSync(path.join(distribution, 'manifest.json'), 'utf8'));
+    for (const country of excludes) delete manifest[country];
+    for (const country of Object.keys(manifest)) {
+        const archive = new AdmZip(path.join(distribution, `${country}.zip`));
+        for (const entry of archive.getEntries()) {
+            if (/^adm[012]\.geojson$/.test(entry.name)) {
+                archive.extractEntryTo(entry, directory, true, false);
+            }
+        }
+    }
+    return manifest;
+}
+
 export async function withGeoJsonWorkspace(callback) {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'filament-leaflet-geojson-'));
     try {
-        const manifest = path.join(distribution, 'manifest.json');
-        fs.copyFileSync(manifest, path.join(directory, 'manifest.json'));
-        const countries = Object.keys(JSON.parse(fs.readFileSync(manifest, 'utf8')));
-        for (const country of countries) {
-            const archive = new AdmZip(path.join(distribution, `${country}.zip`));
-            for (const entry of archive.getEntries()) {
-                if (/^adm[012]\.geojson$/.test(entry.name)) {
-                    archive.extractEntryTo(entry, directory, true, false);
-                }
-            }
-        }
+        const manifest = extractGeoJsonArchives(directory);
+        fs.writeFileSync(path.join(directory, 'manifest.json'), JSON.stringify(manifest, null, 2));
         return await callback(directory);
     } finally {
         fs.rmSync(directory, { recursive: true, force: true });
@@ -346,6 +433,7 @@ export function rebuildGeoJsonMetadata(directory, options) {
     console.log(validateRegionTranslations(directory).trim());
     generateCountryClasses(directory);
     packageGeoJson(directory);
+    writeDataLicenses(JSON.parse(fs.readFileSync(path.join(directory, 'manifest.json'), 'utf8')));
     console.log(`Indexed and packaged ${Object.keys(index).length} countries.`);
 }
 
