@@ -128,6 +128,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         await simplifyGeometryDirectory(directory, { onCountry: (report) => console.log(
             `${report.country}: ${report.beforeVertices.toLocaleString('en-US')} -> ${report.afterVertices.toLocaleString('en-US')} vertices`,
         ) });
-        rebuildGeoJsonMetadata(directory);
+        await rebuildGeoJsonMetadata(directory);
     });
 }

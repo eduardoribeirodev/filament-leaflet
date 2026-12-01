@@ -73,7 +73,23 @@ class InstallGeoJsonCommand extends Command
                     throw new RuntimeException("No GeoJSON files are indexed for $country.");
                 }
 
-                $paths[] = "$country/administrative-geometry.json";
+                $tilePaths = [];
+                foreach ($paths as $path) {
+                    $tiles = $geometry[$path]['tiles'] ?? null;
+                    if ($tiles === null) {
+                        continue;
+                    }
+                    foreach (array_filter([$tiles, $tiles['detail'] ?? null]) as $grid) {
+                        $directory = substr($path, 0, -strlen('.geojson')) . ".tiles/{$grid['zoom']}";
+                        foreach ($grid['columns'] as $column => $rows) {
+                            foreach ($rows as $row) {
+                                $tilePaths[] = "$directory/$column/$row.geojson";
+                            }
+                        }
+                    }
+                }
+
+                $paths = [...$paths, ...$tilePaths, "$country/administrative-geometry.json"];
                 $checksum = $manifest[$country]['sha256'] ?? null;
                 if (!is_string($checksum) || !preg_match('/^[a-f0-9]{64}$/D', $checksum)) {
                     throw new RuntimeException("Missing or invalid SHA-256 checksum in the manifest for $country.");

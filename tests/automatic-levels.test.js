@@ -59,6 +59,31 @@ const zoomView = (center, zoom) => {
     return view(center, [center[0] - 500 / scale * 360, latitude(cy - 300 / scale), center[0] + 500 / scale * 360, latitude(cy + 300 / scale)]);
 };
 
+test('large countries stay at ADM0 below zoom 4, even when focused or pinned', () => {
+    for (const [code, center] of [['USA', [-98, 38]], ['CAN', [-105, 57]], ['RUS', [95, 62]]]) {
+        const { administrative } = realCountry(code);
+        for (const zoom of [2, 3, 3.99]) {
+            const current = { ...zoomView(center, zoom), zoom, focusCountry: code };
+            const previous = { level: 1 };
+            assert.deepEqual(selectAutoBoundaryLevel(administrative, current, previous, { country: true }),
+                { level: 0, focusState: null, overrideActive: false }, code);
+        }
+    }
+});
+
+test('municipalities need zoom 6 even with high coverage or a pinned state', () => {
+    const administrative = metadata();
+    const current = view([-55, -15], [-60, -20, -50, -10]);
+    for (const level of [0, 1, 2]) administrative.levels[level] = { source: { type: 'url', value: `/adm${level}` } };
+    const data = { administrative };
+    const pin = { state: 'MT' };
+    assert.equal(resolveBoundaryData(data, 3.99, current.bounds, current).autoDecision.level, 0);
+    assert.equal(resolveBoundaryData(data, 4, current.bounds, current).autoDecision.level, 1);
+    assert.equal(resolveBoundaryData(data, 5.99, current.bounds, current, null, pin).autoDecision.level, 1);
+    assert.equal(resolveBoundaryData(data, 6, current.bounds, current, null, pin).autoDecision.level, 2);
+    assert.equal(resolveBoundaryData(data, 5.99, current.bounds, current, { level: 2 }).autoDecision.level, 1);
+});
+
 test('US mainland, Alaska and island separation cannot keep ADM1 at world scale', () => {
     const country = realCountry('USA');
     const detailed = zoomView([-98, 38], 4);

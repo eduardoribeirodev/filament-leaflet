@@ -5,6 +5,7 @@ namespace EduardoRibeiroDev\FilamentLeaflet\Layers\Boundaries;
 use Closure;
 use EduardoRibeiroDev\FilamentLeaflet\Enums\AdministrativeLevel;
 use EduardoRibeiroDev\FilamentLeaflet\Support\LocationIndex;
+use Illuminate\Foundation\Application;
 use InvalidArgumentException;
 
 class AdministrativeBoundary extends Boundary
@@ -78,21 +79,24 @@ class AdministrativeBoundary extends Boundary
 
     private function aggregateValues(array $data): array
     {
-        $totals = [0 => [], 1 => [], 2 => []];
+        $totals = [];
         foreach ($data['values'] as $id => $value) {
-            $totals[$data['dataLevel']][$id] = $value;
+            $region = LocationIndex::region($id);
+            $country = $region['country'];
+            $totals[$country][$data['dataLevel']][$id] = $value;
             if ($value === null) {
                 continue;
             }
-            $parent = LocationIndex::region($id)['parent'];
+            $parent = $region['parent'];
             while ($parent !== null) {
                 $region = LocationIndex::region($parent);
-                $this->addValue($totals[$region['level']], $parent, $value);
+                $totals[$country][$region['level']] ??= [];
+                $this->addValue($totals[$country][$region['level']], $parent, $value);
                 $parent = $region['parent'];
             }
         }
 
-        return array_replace($data, ['values' => $totals]);
+        return $data + ['totalsByCountry' => $totals];
     }
 
     private function normalizeValueData(): array
@@ -207,7 +211,10 @@ class AdministrativeBoundary extends Boundary
             $countryMaximum = min($maximum, $available);
             $levels = [];
             foreach ($automatic ? range($group['minLevel'], $countryMaximum) : [$countryMaximum] as $level) {
-                $values = array_filter($prepared['values'][$level], fn (string $id): bool => LocationIndex::containsAny($group['ids'], $id), ARRAY_FILTER_USE_KEY);
+                $values = $prepared['totalsByCountry'][$group['country']][$level] ?? [];
+                if ($group['minLevel'] > 0) {
+                    $values = array_filter($values, fn (string $id): bool => LocationIndex::containsAny($group['ids'], $id), ARRAY_FILTER_USE_KEY);
+                }
                 $levels[$level] = [
                     'source' => $this->sourceForLevel($group, $states, $level),
                     'features' => ['key' => 'shapeID', 'label' => $this->getFeatureLabel()],
@@ -245,12 +252,17 @@ class AdministrativeBoundary extends Boundary
 
     private function selectedStates(array $group): array
     {
+        $states = LocationIndex::states($group['country']);
+        if ($group['minLevel'] === 0) {
+            return array_filter($states, fn (array $state): bool => $state['featureId'] !== null);
+        }
+
         $ids = $group['ids'];
         if ($group['minLevel'] === 2) {
             $ids = array_map(fn (string $id): string => LocationIndex::region($id)['parent'], $ids);
         }
 
-        return array_filter(LocationIndex::states($group['country']), fn (array $state): bool =>
+        return array_filter($states, fn (array $state): bool =>
             $state['featureId'] !== null && LocationIndex::containsAny($ids, $state['featureId']));
     }
 
@@ -288,8 +300,27 @@ class AdministrativeBoundary extends Boundary
 
     private function sourceForPath(string $path): array
     {
-        return ['type' => 'url', 'value' => asset('vendor/filament-leaflet/geojson/' . $path),
-            'bounds' => LocationIndex::geometry($path)['bounds'] ?? null, 'cullFeatures' => !$this->getEditable()];
+        $geometry = LocationIndex::geometry($path);
+        $editable = $this->getEditable();
+        $source = ['type' => 'url', 'value' => asset('vendor/filament-leaflet/geojson/' . $path),
+            'bounds' => $geometry['bounds'] ?? null, 'cullFeatures' => !$editable];
+        $tiles = $geometry['tiles'] ?? null;
+        if (!$editable && $tiles !== null && app() instanceof Application) {
+            $directory = 'vendor/filament-leaflet/geojson/' . substr($path, 0, -strlen('.geojson')) . '.tiles/';
+            if (is_dir(public_path($directory . $tiles['zoom']))) {
+                $source['tiles'] = $tiles + ['url' => asset($directory . $tiles['zoom'])];
+                if (isset($tiles['detail'])) {
+                    $detailDirectory = $directory . $tiles['detail']['zoom'];
+                    if (is_dir(public_path($detailDirectory))) {
+                        $source['tiles']['detail']['url'] = asset($detailDirectory);
+                    } else {
+                        unset($source['tiles']['detail']);
+                    }
+                }
+            }
+        }
+
+        return $source;
     }
 
     private function collection(array $sources): array
@@ -329,7 +360,7 @@ class AdministrativeBoundary extends Boundary
     {
         $prepared = $this->prepare();
 
-        return $prepared['values'][$prepared['dataLevel']];
+        return $prepared['values'];
     }
 
     protected function getFeatureKey(): ?string

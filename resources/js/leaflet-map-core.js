@@ -20,7 +20,7 @@ import {
     BingProvider,
     OpenStreetMapProvider
 } from 'leaflet-geosearch';
-import { BoundarySourceCache, GeoJsonBoundaryController, createChoroplethScale, forEachFrame, getFeatureLabel, getFeatureValue, selectFocusCountry } from './geojson-boundary.js';
+import { BoundarySourceCache, GeoJsonBoundaryController, createBoundaryValueFormatter, createChoroplethScale, forEachFrame, getFeatureLabel, getFeatureValue, selectFocusCountry } from './geojson-boundary.js';
 
 import { GeoJsonDrawings, geoJsonPointLayer } from './geojson-drawings.js';
 
@@ -144,6 +144,7 @@ export class LeafletMapCore {
             return div;
         };
 
+        const formatValue = createBoundaryValueFormatter(window.filamentData?.language ?? document.documentElement.lang);
         this.info.update = (props) => {
             if (!this.info._div) return;
 
@@ -157,7 +158,7 @@ export class LeafletMapCore {
 
                 if (props.value !== undefined && props.value !== null) {
                     const value = document.createElement('div');
-                    value.textContent = String(props.value);
+                    value.textContent = formatValue(props.value);
                     this.info._div.append(value);
                 }
             } else {
@@ -215,9 +216,14 @@ export class LeafletMapCore {
                     }),
                     style: (feature) => {
                         const context = contextFor(feature);
-                        return this.getBoundaryFeatureStyle(feature, context, scales.get(context.visualization));
+                        const style = this.getBoundaryFeatureStyle(feature, context, scales.get(context.visualization));
+                        if (feature.tileRole === 'fill') return { ...style, stroke: false };
+                        if (feature.tileRole === 'outline') return { ...style, fill: false, interactive: false };
+                        return style;
                     },
-                    onEachFeature: (feature, featureLayer) => this.bindBoundaryFeature(feature, featureLayer, contextFor(feature)),
+                    onEachFeature: (feature, featureLayer) => {
+                        if (feature.tileRole !== 'outline') this.bindBoundaryFeature(feature, featureLayer, contextFor(feature));
+                    },
                 };
                 const equals = (a, b) => a && a.length === b.length && a.every((value, index) => value === b[index]);
                 const presentation = [activeBoundary.style, activeBoundary.popup, activeBoundary.tooltip, activeBoundary.isEditable];
@@ -380,7 +386,12 @@ export class LeafletMapCore {
                             if (state) focused = controller.focusState(state.code, automatic.countryCode);
                         } else if (boundaryData.displayLevel === 0) focused = controller.focusCountry(automatic.countryCode);
                     }
-                    Alpine.raw(this.map).fitBounds(e.target.getBounds(), automatic
+                    const region = feature.tileRole === 'fill'
+                        ? feature.regionBounds : null;
+                    const bounds = region
+                        ? [[region[1], region[0]], [region[3], region[2] < region[0] ? region[2] + 360 : region[2]]]
+                        : e.target.getBounds();
+                    Alpine.raw(this.map).fitBounds(bounds, automatic
                         ? { padding: [30, 30], maxZoom: this.config.zoomConfig.max } : undefined);
                     if (focused) {
                         this.autoFocusCountry = automatic.countryCode || null;

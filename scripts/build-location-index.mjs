@@ -7,6 +7,8 @@ import { createHash } from 'node:crypto';
 import AdmZip from 'adm-zip';
 import pointOnFeature from '@turf/point-on-feature';
 import booleanPointInPolygon from '@turf/boolean-point-in-polygon';
+import { buildGeometryTiles } from './build-geometry-tiles.mjs';
+import { simplifyFeatureCollections } from './simplify-geometry.mjs';
 import { simplifyRing } from './simplify-ring.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -308,7 +310,7 @@ export function validateRegionTranslations(directory = path.join(root, 'dist/geo
 }
 
 const distribution = path.join(root, 'dist/geojson');
-const distributedMetadata = ['catalog.json', 'geometry.json'];
+const distributedMetadata = ['catalog.json'];
 
 export function geoJsonSource(metadata) {
     return {
@@ -349,11 +351,27 @@ function writeDataLicenses(manifest) {
     ].join('\n'));
 }
 
-export function packageGeoJson(directory, output = distribution) {
+export function recordTileSizes(geometry, files, archive) {
+    for (const file of files) {
+        const tiles = geometry[file].tiles;
+        const fullSize = archive.getEntry(file).header.compressedSize;
+        for (const grid of [tiles, tiles.detail].filter(Boolean)) {
+            const directory = file.replace(/\.geojson$/, `.tiles/${grid.zoom}`);
+            grid.fullSize = fullSize;
+            grid.sizes = Object.fromEntries(Object.entries(grid.columns).map(([column, rows]) => [
+                column, rows.map((row) => archive.getEntry(`${directory}/${column}/${row}.geojson`).header.compressedSize),
+            ]));
+        }
+    }
+}
+
+export async function packageGeoJson(directory, output = distribution) {
     const read = (name) => JSON.parse(fs.readFileSync(path.join(directory, name), 'utf8'));
     const manifest = read('manifest.json');
-    const paths = Object.keys(read('geometry.json')).sort();
+    const geometry = read('geometry.json');
+    const paths = Object.keys(geometry).sort();
     const index = read('administrative-geometry.json');
+    const tileZooms = { adm0: 5, adm1: 5, adm2: 6 };
 
     fs.mkdirSync(output, { recursive: true });
     for (const country of Object.keys(manifest).sort()) {
@@ -364,7 +382,28 @@ export function packageGeoJson(directory, output = distribution) {
 
         const zip = new AdmZip();
         for (const file of files) {
-            zip.addFile(file, fs.readFileSync(path.join(directory, file)));
+            const bytes = fs.readFileSync(path.join(directory, file));
+            zip.addFile(file, bytes);
+            const level = path.basename(file, '.geojson');
+            const zoom = tileZooms[level];
+            const collection = JSON.parse(bytes);
+            const writeGrid = (data, gridZoom) => {
+                const tileDirectory = file.replace(/\.geojson$/, `.tiles/${gridZoom}`);
+                return buildGeometryTiles(data, gridZoom, (tile, features) => {
+                    zip.addFile(`${tileDirectory}/${tile}`, Buffer.from(JSON.stringify(features)));
+                });
+            };
+            const detailed = bytes.length > 512 * 1024;
+            if (detailed) {
+                const detail = writeGrid(collection, zoom + 2);
+                const bounds = collection.features.map((feature) => feature.bbox);
+                delete collection.simplification;
+                await simplifyFeatureCollections([collection], level === 'adm2' ? 450 : 1000);
+                collection.features.forEach((feature, index) => { feature.bbox = bounds[index]; });
+                geometry[file].tiles = { ...writeGrid(collection, zoom), detail };
+            } else {
+                geometry[file].tiles = writeGrid(collection, zoom);
+            }
         }
         const countryIndex = Object.fromEntries(files.map((file) => [file, index[file]]));
         zip.addFile(`${country}/administrative-geometry.json`, Buffer.from(JSON.stringify(countryIndex)));
@@ -375,11 +414,14 @@ export function packageGeoJson(directory, output = distribution) {
         }
 
         const archive = zip.toBuffer();
+        recordTileSizes(geometry, files, zip);
         manifest[country].sha256 = createHash('sha256').update(archive).digest('hex');
         fs.writeFileSync(path.join(output, `${country}.zip`), archive);
+        console.log(`Packaged tiles for ${country}.`);
     }
 
     fs.writeFileSync(path.join(output, 'manifest.json'), JSON.stringify(manifest, null, 2));
+    fs.writeFileSync(path.join(output, 'geometry.json'), JSON.stringify(geometry));
     for (const filename of distributedMetadata) {
         fs.copyFileSync(path.join(directory, filename), path.join(output, filename));
     }
@@ -428,11 +470,11 @@ export async function withGeoJsonWorkspace(callback) {
     }
 }
 
-export function rebuildGeoJsonMetadata(directory, options) {
+export async function rebuildGeoJsonMetadata(directory, options) {
     const index = buildLocationIndex(directory, options);
     console.log(validateRegionTranslations(directory).trim());
     generateCountryClasses(directory);
-    packageGeoJson(directory);
+    await packageGeoJson(directory);
     writeDataLicenses(JSON.parse(fs.readFileSync(path.join(directory, 'manifest.json'), 'utf8')));
     console.log(`Indexed and packaged ${Object.keys(index).length} countries.`);
 }

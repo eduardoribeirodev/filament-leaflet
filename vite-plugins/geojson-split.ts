@@ -227,7 +227,7 @@ export function geojsonSplitPlugin({ countries, outDir, cacheDir = '.geojson.cac
             const manifestPath = path.join(outDir, 'manifest.json');
             fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
             await simplifyGeometryDirectory(path.resolve(outDir));
-            rebuildGeoJsonMetadata(path.resolve(outDir), { metadataDirectory: path.resolve(cacheDir) });
+            await rebuildGeoJsonMetadata(path.resolve(outDir), { metadataDirectory: path.resolve(cacheDir) });
             console.log(`\n================================================`);
             console.log(`split-geojson: manifest.json gerado com sucesso!`);
             console.log(`================================================\n`);

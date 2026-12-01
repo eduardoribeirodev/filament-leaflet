@@ -13,6 +13,18 @@ export function getFeatureLabel(feature, path = 'name', regionNames = {}) {
     return typeof translated === 'string' && translated.trim() !== '' ? translated : original;
 }
 
+export function createBoundaryValueFormatter(locale) {
+    const options = { maximumFractionDigits: 6 };
+    let formatter;
+    try {
+        formatter = new Intl.NumberFormat(locale?.replaceAll('_', '-'), options);
+    } catch (error) {
+        if (!(error instanceof RangeError)) throw error;
+        formatter = new Intl.NumberFormat(undefined, options);
+    }
+    return (value) => typeof value === 'number' ? formatter.format(value) : String(value);
+}
+
 export function getChoroplethColor(value, values, colors, missingColor) {
     return createChoroplethScale(values, colors, missingColor)(value);
 }
@@ -232,6 +244,9 @@ export function selectFocusCountry(layers, center, previous = null, view = { cen
     );
 }
 
+const MINIMUM_STATE_ZOOM = 4;
+const MINIMUM_MUNICIPAL_ZOOM = 6;
+
 export function selectAutoBoundaryLevel(administrative, view, previous = null, override = null) {
     const minimum = administrative.minLevel ?? 0;
     const decide = (level, focusState, overrideActive = false) => ({
@@ -241,6 +256,9 @@ export function selectAutoBoundaryLevel(administrative, view, previous = null, o
     });
     if (minimum === 2) return decide(2, null);
     if (!view?.bounds || !view.center || !view.size) return decide(0, null);
+    const zoom = view.zoom ?? Infinity;
+    if (zoom < MINIMUM_STATE_ZOOM) return decide(0, null);
+    const municipalZoomAllowed = zoom >= MINIMUM_MUNICIPAL_ZOOM;
     const metadata = administrative.auto;
     if (
         metadata.contextual &&
@@ -255,6 +273,7 @@ export function selectAutoBoundaryLevel(administrative, view, previous = null, o
     const pinned = (metadata.states || []).find((state) => state.code === override?.state);
     const pinnedSize = pinned ? projectedSize(pinned.bounds, view) : null;
     const pinnedActive =
+        municipalZoomAllowed &&
         pinned &&
         pinned.available !== false &&
         pinned.cityCount > 0 &&
@@ -291,7 +310,7 @@ export function selectAutoBoundaryLevel(administrative, view, previous = null, o
     const focus = pinnedActive
         ? pinned
         : candidates.find((state) => state.code === previous?.focusState) || candidates[0];
-    if (!focus || !administrative.levels[2] || focus.available === false || !focus.cityCount)
+    if (!municipalZoomAllowed || !focus || !administrative.levels[2] || focus.available === false || !focus.cityCount)
         return decide(1, focus?.code ?? null, !!countryPinned);
     if (pinnedActive) return decide(2, focus.code, true);
     const size = projectedSize(focus.bounds, view);
@@ -412,10 +431,43 @@ function geometrySignature(data) {
         .join(',');
 }
 
-export function selectVisibleSource(source, viewport) {
+function selectTiles(source, viewport, zoom) {
+    const grids = source.tiles;
+    if (!grids || !(zoom >= grids.zoom)) return null;
+    const tiles = zoom >= grids.detail?.zoom ? grids.detail : grids;
+    const scale = 2 ** tiles.zoom;
+    const index = (value) => Math.max(0, Math.min(scale - 1, Math.floor(value)));
+    const north = index((0.5 - mercatorY(viewport[3])) * scale);
+    const south = index((0.5 - mercatorY(viewport[1])) * scale);
+    const parts = [];
+    const selected = new Set();
+    let size = 0;
+    for (const [west, east] of longitudeIntervals(viewport[0], viewport[2])) {
+        const first = index((west + 180) / 360 * scale);
+        const last = index((east + 180) / 360 * scale);
+        for (let column = first; column <= last; column++) {
+            for (const [index, row] of (tiles.columns[column] || []).entries()) {
+                if (row < north || row > south) continue;
+                const url = `${tiles.url}/${column}/${row}.geojson`;
+                if (selected.has(url)) continue;
+                selected.add(url);
+                size += tiles.sizes?.[column]?.[index] ?? 0;
+                if (tiles.fullSize && size >= tiles.fullSize) return null;
+                parts.push({ type: 'url', value: url, featureIds: source.featureIds, featureFilter: source.featureFilter });
+                if (parts.length > 64) return null;
+            }
+        }
+    }
+    return {
+        source: parts.length ? { type: 'collection', value: parts, fallback: source, cullFeatures: true } : emptySource(),
+        signature: 'tiles:' + parts.map((part) => part.value).join(','),
+    };
+}
+
+export function selectVisibleSource(source, viewport, zoom, tileViewport = viewport) {
     if (!viewport) return { source, signature: null };
     if (source.type === 'collection') {
-        const parts = source.value.map((part) => selectVisibleSource(part, viewport));
+        const parts = source.value.map((part) => selectVisibleSource(part, viewport, zoom, tileViewport));
         if (parts.every((part) => part.signature === null)) return { source, signature: null };
         const visible = parts
             .map((part, index) => ({ ...part, index }))
@@ -427,14 +479,14 @@ export function selectVisibleSource(source, viewport) {
     }
     if (!source.bounds) return { source, signature: null };
     return intersectsViewport(source.bounds, viewport)
-        ? { source, signature: 'in' }
+        ? selectTiles(source, tileViewport, zoom) ?? { source, signature: 'in' }
         : { source: emptySource(), signature: 'out' };
 }
 
-function descriptorSelection(data, descriptor, level, zoom, viewport) {
+function descriptorSelection(data, descriptor, level, zoom, viewport, tileViewport) {
     let key = level;
     const active = descriptor ? { ...data, ...descriptor, displayLevel: level } : data;
-    const visible = selectVisibleSource(active.source, viewport);
+    const visible = selectVisibleSource(active.source, viewport, zoom, tileViewport);
     return visible.signature === null
         ? { key, data: active }
         : { key: `${key}:${visible.signature}`, data: { ...active, source: visible.source } };
@@ -456,7 +508,7 @@ export function resolveBoundaryData(
     previousAuto = null,
     override = null
 ) {
-    if (!data.administrative) return descriptorSelection(data, null, 'fixed', zoom, viewport);
+    if (!data.administrative) return descriptorSelection(data, null, 'fixed', zoom, viewport, view?.bounds);
     const administrative = data.administrative;
     if (administrative.countries) {
         const selections = administrative.countries.map((country, index) => {
@@ -482,7 +534,7 @@ export function resolveBoundaryData(
         };
     }
     const autoDecision = administrative.auto
-        ? selectAutoBoundaryLevel(administrative, view, previousAuto, override)
+        ? selectAutoBoundaryLevel(administrative, { ...view, zoom }, previousAuto, override)
         : null;
     const level = autoDecision?.level ?? selectBoundaryLevel(administrative.zoomLevels, zoom);
     const descriptor = administrative.levels[level];
@@ -500,21 +552,23 @@ export function resolveBoundaryData(
             { ...parent, source: { ...parent.source, featureFilter: exclude } },
             1,
             zoom,
-            viewport
+            viewport,
+            view?.bounds
         );
         const focus = descriptorSelection(
             data,
             { ...descriptor, source: stateSource(descriptor.source, state.code) },
             2,
             zoom,
-            viewport
+            viewport,
+            view?.bounds
         );
         selection = {
             key: `context:${context.key}|focus:${state.code}:${focus.key}`,
             data: focus.data,
             parts: [context.data, focus.data],
         };
-    } else selection = descriptorSelection(data, descriptor, level, zoom, viewport);
+    } else selection = descriptorSelection(data, descriptor, level, zoom, viewport, view?.bounds);
     if (autoDecision) selection.autoDecision = autoDecision;
     return selection;
 }
@@ -529,12 +583,13 @@ export class BoundarySourceCache {
         if (!source?.value) return Promise.reject(new Error('Missing GeoJSON source'));
         if (source.type === 'inline') return Promise.resolve(source.value);
         if (source.type === 'collection') {
-            return Promise.all(source.value.map((part) => this.load(part))).then((collections) => ({
+            const loading = Promise.all(source.value.map((part) => this.load(part))).then((collections) => ({
                 type: 'FeatureCollection',
                 features: collections.flatMap((data) =>
                     data.type === 'FeatureCollection' ? data.features : [data]
                 ),
             }));
+            return source.fallback ? loading.catch(() => this.load(source.fallback)) : loading;
         }
         if (source.featureFilter) {
             const { featureFilter, ...unfiltered } = source;
