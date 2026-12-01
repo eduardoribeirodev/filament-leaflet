@@ -24,7 +24,7 @@
   },
   "homepage": "https://github.com/eduardoribeirodev/filament-leaflet#readme",
   "devDependencies": {
-    "@turf/boolean-point-in-polygon": "^7.3.5",
+    "@turf/boolean-point-in-polygon": "^7.4.0",
     "@turf/centroid": "^7.3.5",
     "@types/adm-zip": "^0.5.8",
     "@types/node": "^26.1.0",
