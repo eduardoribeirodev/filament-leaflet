@@ -29,7 +29,7 @@
     "@types/adm-zip": "^0.5.8",
     "@types/node": "^26.1.0",
     "adm-zip": "^0.6.0",
-    "esbuild": "^0.28.1",
+    "esbuild": "^0.28.2",
     "mapshaper": "^0.8.9",
     "polygon-clipping": "^0.15.7",
     "vite": "^7.3.0"
