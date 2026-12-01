@@ -118,7 +118,26 @@ check(($empty['visualization'] ?? null) === null, 'Geometry-only layers must pre
 $emptyStates = AdministrativeBoundary::make()->restrictTo(Brazil::country())->values(Brazil::states([]))->level(AdministrativeLevel::State)->toArray();
 check(count($emptyStates['administrative']['countries']) === 1 && $emptyStates['administrative']['countries'][0]['administrative']['dataLevel'] === 1, 'Empty data must use the explicitly configured country and display level.');
 $emptyBlocks = AdministrativeBoundary::make()->values([Brazil::states([]), Brazil::cities('MT', [])])->toArray();
-check(count($emptyBlocks['administrative']['countries']) === count(LocationIndex::countries()), 'Empty arrays cannot imply a country or source level.');
+check($emptyBlocks['administrative']['countries'] === [], 'Empty inferred values must not display any countries.');
+check($emptyBlocks['source'] === ['type' => 'inline', 'value' => ['type' => 'FeatureCollection', 'features' => []]], 'Empty inferred layers must have no geometry to load.');
+
+foreach (['*', 'all', fn () => 'all'] as $scope) {
+    $world = AdministrativeBoundary::make()->restrictTo($scope)->level(AdministrativeLevel::Country)
+        ->values([$br => 5])->colorScale(['#111111'], '#EEEEEE');
+    $countries = [];
+    foreach ($world->toArray()['administrative']['countries'] as $descriptor) {
+        $country = $descriptor['administrative']['levels'][0];
+        $countries[$country['source']['featureIds'][0]] = $country['visualization'];
+    }
+    check(array_keys($countries) === array_column(LocationIndex::countries(), 'id'), 'A world scope must keep every supported country.');
+    check($countries[$br]['values'] === [$br => 5], 'A world scope must retain the supplied country values.');
+    check($countries[$us]['values'] === [] && $countries[$us]['missingColor'] === '#EEEEEE', 'Countries without records must use the missing color.');
+}
+$emptyWorld = $world->values([])->toArray()['administrative']['countries'];
+check(count($emptyWorld) === count(LocationIndex::countries()), 'A world scope must keep every country when the data is empty.');
+check($emptyWorld[0]['administrative']['levels'][0]['visualization']['missingColor'] === '#EEEEEE', 'Empty world data must still use the missing color.');
+$plainWorld = AdministrativeBoundary::make()->level(AdministrativeLevel::Country)->toArray();
+check(count($plainWorld['administrative']['countries']) === count(LocationIndex::countries()), 'A geometry-only layer still displays all countries by default.');
 $vatican = AdministrativeBoundary::make()->restrictTo(VaticanCity::country())->toArray();
 check(array_keys($vatican['administrative']['countries'][0]['administrative']['levels']) === [0], 'Countries with only ADM0 should never request unavailable subdivisions.');
 
@@ -174,6 +193,8 @@ $aggregate = AdministrativeBoundary::make()->values(function () use (&$changingV
 check($aggregate->toArray()['administrative']['countries'][0]['administrative']['levels'][0]['visualization']['values'] === [$br => 2], 'Layer closures must supply the current values.');
 $changingValues = [$sp => 9];
 check($aggregate->toArray()['administrative']['countries'][0]['administrative']['levels'][0]['visualization']['values'] === [$br => 9], 'Layer closures must refresh on each render.');
+$changingValues = [];
+check($aggregate->toArray()['administrative']['countries'] === [], 'Clearing inferred values must remove the previously displayed countries.');
 $aggregate->values(Brazil::cities('MT', ['Cuiabá' => 9]));
 check($aggregate->toArray()['administrative']['countries'][0]['administrative']['dataLevel'] === 2, 'Replacing arrays must recompute their source level.');
 

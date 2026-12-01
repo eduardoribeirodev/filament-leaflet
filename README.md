@@ -1433,7 +1433,7 @@ Brazil::states(['MT' => 20, 'SP' => 50]);   // State IDs mapped to values
 Brazil::cities('MT', ['Cuiabá' => 120]);    // City IDs mapped to values
 ```
 
-`restrictTo()` accepts one shapeID, a list of shapeIDs, a closure returning either, or `null` to clear the limit. `values()` accepts a map keyed by shapeID, a list of those maps, or a closure. Several countries can share one logical layer and color scale without spreading helper results:
+`restrictTo()` accepts one shapeID, a list of shapeIDs, `'*'` or `'all'` for all supported countries, or `null` to restore the default scope. It also accepts a closure returning any of those values. `values()` accepts a map keyed by shapeID, a list of those maps, or a closure. Several countries can share one logical layer and color scale without spreading helper results:
 
 ```php
 use EduardoRibeiroDev\FilamentLeaflet\Countries\UnitedStates;
@@ -1476,7 +1476,9 @@ All values in a layer must belong to one source level. Finite numeric values are
 
 `level()` controls display independently of the source data. It accepts `AdministrativeLevel::Country`, `State`, `Municipality` or `Auto`, and also supports a closure returning an enum. Auto is the default and advances only as far as the supplied data. A fixed level more detailed than the values, or coarser than the explicit geographical scope, throws an exception.
 
-An `AdministrativeBoundary` without `restrictTo()` infers countries from the supplied IDs and can explore their complete hierarchy up to the source level. Empty helper results are ordinary arrays and carry no country or level information. An empty array uses the explicit scope, or all supported countries when no scope is selected, and renders ordinary geometry. Layers covering more than 40 country groups use subdivision bounding boxes for automatic zoom focus. Published polygon geometry is used for drawing in every scope. To keep a filtered dashboard on a specific country and level when no rows match, set both explicitly:
+When `values()` is set without `restrictTo()`, the layer infers its countries from the supplied IDs. If the values are empty, the layer draws no boundaries. Use `restrictTo('*')` or `restrictTo('all')` to keep all supported countries visible when values change. In that scope, countries without values use the configured missing color, even when the entire result is empty. Install all country archives to use either wildcard. A geometry-only layer configured without `values()` still defaults to all countries.
+
+Empty country helper results are ordinary arrays and carry no country or level information. Layers covering more than 40 country groups use subdivision bounding boxes for automatic zoom focus. Published polygon geometry is used for drawing in every scope. To keep a filtered dashboard on a specific country and level when no rows match, set both explicitly:
 
 ```php
 AdministrativeBoundary::make()
@@ -2061,7 +2063,7 @@ Administrative layers use `AdministrativeBoundary`.
 
 | Method | Description |
 |--------|-------------|
-| `restrictTo($regions)` | Restrict the territory using one shapeID, a list of shapeIDs, or a closure; pass null to clear |
+| `restrictTo($regions)` | Accepts a shapeID, a list of shapeIDs, `'*'` or `'all'` for all countries, `null` for the default scope, or a closure returning one of these |
 | `values($values)` | Accept shapeID totals, a list of shapeID-to-value maps, or a closure |
 | `level($level)` | Select a fixed `AdministrativeLevel` enum or `Auto`, optionally through a closure |
 

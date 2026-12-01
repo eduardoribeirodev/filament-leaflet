@@ -21,7 +21,7 @@ class AdministrativeBoundary extends Boundary
         $this->featureLabel('shapeName');
     }
 
-    /** @param string|list<string>|Closure|null $regions ShapeIDs delimiting the map. */
+    /** @param string|list<string>|Closure|null $regions ShapeIDs delimiting the map, or '*' or 'all' for all supported countries. */
     public function restrictTo(string|array|Closure|null $regions): static
     {
         $this->scope = $regions;
@@ -127,7 +127,11 @@ class AdministrativeBoundary extends Boundary
             throw new InvalidArgumentException('All values in an AdministrativeBoundary must belong to the same administrative level.');
         }
         $dataLevel = $levels === [] ? 2 : array_key_first($levels);
-        $ids = $this->selectedRegionIds(array_keys($countries));
+        $scope = $this->evaluate($this->scope);
+        $allCountries = $scope === '*' || $scope === 'all';
+        $ids = $allCountries
+            ? array_column(LocationIndex::countries(), 'id')
+            : $this->selectedRegionIds($scope, array_keys($countries));
 
         $groups = [];
         foreach ($ids as $id) {
@@ -140,26 +144,33 @@ class AdministrativeBoundary extends Boundary
             $groups[$key]['ids'][] = $id;
         }
 
-        $scopedValues = array_filter($values, fn (string $id): bool => LocationIndex::containsAny($ids, $id), ARRAY_FILTER_USE_KEY);
+        $scopedValues = $scope === null || $allCountries
+            ? $values
+            : array_filter($values, fn (string $id): bool => LocationIndex::containsAny($ids, $id), ARRAY_FILTER_USE_KEY);
 
-        return ['groups' => $groups, 'values' => $scopedValues, 'dataLevel' => $dataLevel, 'hasValues' => $values !== []];
+        return [
+            'groups' => $groups,
+            'values' => $scopedValues,
+            'dataLevel' => $dataLevel,
+            'hasValues' => $values !== [] || ($allCountries && $this->values !== null),
+        ];
     }
 
-    private function selectedRegionIds(array $countries): array
+    private function selectedRegionIds(mixed $scope, array $countries): array
     {
-        $scope = $this->evaluate($this->scope);
         if ($scope === null) {
+            if ($countries === [] && $this->values !== null) {
+                return [];
+            }
             $catalog = LocationIndex::countries();
-            $ids = array_map(
+            return array_map(
                 fn (string $country): string => $catalog[$country]['id'],
                 $countries === [] ? array_keys($catalog) : $countries,
             );
-
-            return LocationIndex::restrictRegions($ids);
         }
         $ids = is_string($scope) ? [$scope] : $scope;
         if (!is_array($ids) || !array_is_list($ids) || $ids === []) {
-            throw new InvalidArgumentException('restrictTo() must return a shapeID or a nonempty list of shapeIDs.');
+            throw new InvalidArgumentException("restrictTo() must return a shapeID, a nonempty list of shapeIDs, '*' or 'all'.");
         }
         foreach ($ids as $id) {
             if (!is_string($id) || LocationIndex::region($id) === null) {
