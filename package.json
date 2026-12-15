@@ -36,7 +36,7 @@
   },
   "dependencies": {
     "@geoman-io/leaflet-geoman-free": "^2.20.8",
-    "@turf/point-on-feature": "^7.3.5",
+    "@turf/point-on-feature": "^7.5.1",
     "leaflet": "^1.9.4",
     "leaflet-geosearch": "^5.3.0",
     "leaflet-hero-marker": "^1.0.0",
